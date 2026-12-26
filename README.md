@@ -150,6 +150,18 @@ python tools/run_checks.py
 
 Scripts that need a live server, a GPU, a GGUF file or Playwright are listed as skipped; run those directly when the required setup is available.
 
+### Optional workload profiles
+
+`tools/bench_profiles.py` is a standalone benchmark client for an already running server. It does not change startup, AutoTune or model files.
+
+```bash
+python tools/bench_profiles.py --profile chat
+python tools/bench_profiles.py --profile long-context --contexts 8k,32k --repeat 3 --output long.json
+python tools/bench_profiles.py --profile all --output profiles.json
+```
+
+Profiles cover short chat, long-context prefill with a needle and warm follow-up, an offline agentic tool conversation, parallel 2/4 requests, and optional quality checks with `--baseline` comparison. Use `--base-url` for a different port and set `WIZZA_API_KEY` if auth is enabled. Results print as a small card and one-line summary, and `--output` or `--json` emits the full JSON.
+
 ## Credits
 
 The native engine in `native-v2/engine` derives from [Strata](https://github.com/Niko1221/Strata) v0.2.25, MIT, Copyright (c) 2026 Niko1221 and the Strata contributors. The notice is in [`native-v2/LICENSE`](native-v2/LICENSE).
