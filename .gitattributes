@@ -6,3 +6,4 @@ desktop/electron/build-linux.sh text eol=lf
 native-nemo/build-cuda-linux.sh text eol=lf
 native-v2/build-linux-vision.sh text eol=lf
 build-linux.sh text eol=lf
+docs/licenses/*.txt text eol=lf

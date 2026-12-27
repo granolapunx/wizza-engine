@@ -1,0 +1,11 @@
+DFlash2 notices for Wizza Engine v2.5.18 Linux x64
+
+Qwen4
+The RadixArk DFlash2 Q4 pack, configuration, draft vocabulary and expert profile are bundled unchanged, as described by Wizza in docs/qwen4-builtin.md.
+https://github.com/siriwiz/wizza-engine/blob/v2.5.18/docs/qwen4-builtin.md
+
+Qwen3.8 Flash Next
+Wizza quantized the incoai BF16 draft to Q4 and repacked it for local inference.
+https://huggingface.co/incoai/Qwen3.8-Flash-Next-DFlash2/tree/a22a1744e85c17364dcc54a6a420af7135d4c7f6
+
+Both drafts are listed under Apache License 2.0 in the Wizza package documentation. See Apache-2.0.txt in this directory. The target GGUF files are distributed separately.

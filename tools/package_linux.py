@@ -39,6 +39,9 @@ def stage(out, build, cuda, wheels):
     install(out, build/"strata-vision", "bin/strata-vision")
     for family, name in (("q4_lite","wizza-engine"), ("flash_next","wizza-flashnext")):
         install(out, build/family/"wizza-engine", "bin/"+name)
+    # Both bundled Q4 drafts ship with the Apache license and source notices.
+    for notice in ("Apache-2.0.txt", "DFlash2-Linux-notices.txt"):
+        install(out, ROOT / "docs" / "licenses" / notice, "bin/licenses/" + notice)
     for mod in (qwen, flash):
         install(out, ROOT/mod.BUNDLE, mod.BUNDLE.as_posix())
         with ZipFile(out/mod.BUNDLE) as z:
