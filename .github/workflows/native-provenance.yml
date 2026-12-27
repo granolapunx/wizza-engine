@@ -80,9 +80,12 @@ jobs:
         run: |
           set -euo pipefail
           nvcc --version
+          # Keep Flash Next's CUDA 12.9 target coverage across desktop and server GPUs.
+          archs='75-real;80-real;86-real;89-real;90-real;100-real;120-real;120-virtual'
+          if [[ "$GEOMETRY" == flash_next ]]; then archs=flash-auto; fi
           cmake -S native-v2/engine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DWIZZA_GEOMETRY="$GEOMETRY" \
-            '-DCMAKE_CUDA_ARCHITECTURES=75-real;80-real;86-real;89-real;120-real;120-virtual' \
+            "-DCMAKE_CUDA_ARCHITECTURES=$archs" \
             '-DCMAKE_CUDA_FLAGS=--threads 2'
           cmake --build build --target wizza check_remote_routing -j 3
           mkdir out

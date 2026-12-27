@@ -1,7 +1,7 @@
-Windows and Linux CPU encoders, bin/strata-vision.exe and bin/strata-vision
+Windows CPU encoder, bin/strata-vision.exe
 Built from Atomic Engine v0.1.66-r7, terminal/tools/vision (portable AVX2).
 
-native-v2/build-linux-vision.sh builds bin/strata-vision for source checkouts
+native-v2/build-linux-vision.sh builds bin/strata-vision for the Linux release and source checkouts
 from Strata v0.2.25 (commit 781d7d55), https://github.com/Niko1221/Strata,
 terminal/tools/vision (portable AVX2).
 

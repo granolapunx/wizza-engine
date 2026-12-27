@@ -10,7 +10,16 @@ Download the workflow artifact for your OS and extract it. Verify the actual fil
 gh attestation verify ./wizza-engine --repo siriwiz/wizza-engine --signer-workflow siriwiz/wizza-engine/.github/workflows/native-provenance.yml
 ~~~
 
-Use the exact executable path for other targets. Check the reported source revision against the commit you intend to run. With a published tag, add `--source-ref refs/tags/v2.5.18` to require a tag build. A main-branch test run has a different source ref. If verification fails, treat the binary as unverified. Locally built files may have different hashes even when their sources match.
+In v2.5.18, use these paths from the extracted directory. GitHub verifies file contents, so a Windows worker may have the Allbits suffix in the package.
+
+| Platform | Qwen4 | Flash Next | Vision |
+| --- | --- | --- | --- |
+| Windows | `bin/wizza-engine-allbits.exe` | `bin/wizza-flashnext-allbits.exe` | Not covered |
+| Linux | `bin/wizza-engine` | `bin/wizza-flashnext` | `bin/strata-vision` |
+
+To require this release, add `--source-ref refs/tags/v2.5.18` to the command above. The Windows package also retains earlier Direct and compatibility workers for AutoTune. Their hashes are outside this attestation.
+
+Use the exact executable path for other targets. Check the reported source revision against the commit you intend to run. A main-branch test run has a different source ref. If verification fails, treat the binary as unverified. Locally built files may have different hashes even when their sources match.
 
 The workflow does not upload to Releases. When preparing a release, use the untouched, verified workflow binaries and verify them again after extraction from the final package. The attestation covers only the specified files. It excludes local builds, converted weights, Desktop, runtime dependencies and the surrounding archives. The archive SHA-256 files are integrity checks. They cannot establish which workflow built a binary. Earlier releases have no retroactive attestations.
 
