@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/siriwiz/wizza-engine/releases/tag/v2.5.16"><img src="https://img.shields.io/badge/Release-v2.5.16-BEFF39?style=for-the-badge&amp;labelColor=141614&amp;logo=github&amp;logoColor=BEFF39" alt="Release v2.5.16"></a>
+  <a href="https://github.com/siriwiz/wizza-engine/releases/tag/v2.5.17"><img src="https://img.shields.io/badge/Release-v2.5.17-BEFF39?style=for-the-badge&amp;labelColor=141614&amp;logo=github&amp;logoColor=BEFF39" alt="Release v2.5.17"></a>
   <a href="#installation"><img src="https://img.shields.io/badge/Windows-CUDA%2012-DEF7A8?style=for-the-badge&amp;labelColor=141614&amp;logo=nvidia&amp;logoColor=DEF7A8" alt="Windows CUDA 12"></a>
   <a href="https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF"><img src="https://img.shields.io/badge/Qwen4-AtomicChat-FFDC66?style=for-the-badge&amp;labelColor=141614&amp;logo=huggingface&amp;logoColor=FFDC66" alt="Qwen4 on AtomicChat"></a>
   <br>
@@ -19,11 +19,11 @@
 
 ## Wizza Desktop for Windows
 
-Wizza Engine 2.5.16 adds Native HyperCore v2 for NemoChonk on Windows. AutoTune checks Direct and DFlash2 on your hardware. Muse Glimmer can also try Mixed IQ2_S drafts.
+Wizza Engine 2.5.17 improves Qwen4 DFlash2 detection, reports the active drafter and adjusts expert caching on low-memory PCs. Linux now builds all four backends with one command.
 
-Windows with Desktop · [Part 1 (.001)](https://github.com/siriwiz/wizza-engine/releases/download/v2.5.16/wizza-engine-v2.5.16-windows-x64.7z.001) and [Part 2 (.002)](https://github.com/siriwiz/wizza-engine/releases/download/v2.5.16/wizza-engine-v2.5.16-windows-x64.7z.002) · [What’s new](docs/release-2.5.16.md) · [Setup](#installation)
+Windows with Desktop · [Part 1 (.001)](https://github.com/siriwiz/wizza-engine/releases/download/v2.5.17/wizza-engine-v2.5.17-windows-x64.7z.001) and [Part 2 (.002)](https://github.com/siriwiz/wizza-engine/releases/download/v2.5.17/wizza-engine-v2.5.17-windows-x64.7z.002) · [What’s new](docs/release-2.5.17.md) · [Setup](#installation)
 
-[Linux x86-64 server with DFlash2](https://github.com/siriwiz/wizza-engine/releases/download/v2.5.16/wizza-engine-v2.5.16-linux-x64.tar.gz) · [Linux instructions](#installation)
+[Linux offline source with all four drafts](https://github.com/siriwiz/wizza-engine/releases/download/v2.5.17/wizza-engine-v2.5.17-linux-source-offline.tar.gz) · [Linux x86-64 server for Qwen4 and Flash Next](https://github.com/siriwiz/wizza-engine/releases/download/v2.5.17/wizza-engine-v2.5.17-linux-x64.tar.gz) · [Linux instructions](#installation)
 
 Choose a model, start the engine and chat in one window. Open **Telemetry** beside a reply to see prefill speed, decode speed and free VRAM. The sliders in the header open per-model settings.
 
@@ -48,7 +48,7 @@ The Windows setup below requires Windows 10 or 11 (64-bit), an NVIDIA GPU with a
 
 **1. Download both Windows files**
 
-Save [Part 1 (.001)](https://github.com/siriwiz/wizza-engine/releases/download/v2.5.16/wizza-engine-v2.5.16-windows-x64.7z.001) and [Part 2 (.002)](https://github.com/siriwiz/wizza-engine/releases/download/v2.5.16/wizza-engine-v2.5.16-windows-x64.7z.002) in the same folder. Open `.001` with [7-Zip](https://www.7-zip.org/) and extract once into a writable folder. Both parts are required. CUDA and the Qwen4, Flash Next, Muse Glimmer and NemoChonk DFlash2 drafts are included.
+Save [Part 1 (.001)](https://github.com/siriwiz/wizza-engine/releases/download/v2.5.17/wizza-engine-v2.5.17-windows-x64.7z.001) and [Part 2 (.002)](https://github.com/siriwiz/wizza-engine/releases/download/v2.5.17/wizza-engine-v2.5.17-windows-x64.7z.002) in the same folder. Open `.001` with [7-Zip](https://www.7-zip.org/) and extract once into a writable folder. Both parts are required. CUDA and the Qwen4, Flash Next, Muse Glimmer and NemoChonk DFlash2 drafts are included.
 
 **2. Add a model**
 
@@ -121,13 +121,13 @@ Fast can use Q8 KV to save GPU memory. Answers may differ.
 
 ### Linux source build (v2.5.17)
 
-Run `bash build-linux.sh` for Qwen4, Flash Next, Muse Glimmer and NemoChonk. Add `--verify` to run the CUDA checks. See [requirements, built-in drafts and launch commands](docs/linux-source.md).
+Extract the [offline source bundle](https://github.com/siriwiz/wizza-engine/releases/download/v2.5.17/wizza-engine-v2.5.17-linux-source-offline.tar.gz) and open its directory. Run `bash build-linux.sh` for Qwen4, Flash Next, Muse Glimmer and NemoChonk. Add `--verify` to run the CUDA checks. See [requirements, built-in drafts and launch commands](docs/linux-source.md).
 
-### Earlier prebuilt releases
+### Prebuilt Linux x86-64 server
 
 The Linux archive is for the Qwen4 and Flash Next server. [Build Desktop on Linux from source](desktop/electron/README.md#linux).
 
-Extract `wizza-engine-v2.5.16-linux-x64.tar.gz` and open its directory. Run `sha256sum -c SHA256SUMS` before starting. Use a current NVIDIA driver, Python 3.12 or 3.14 and the matching `python3-venv`. The package includes CUDA runtime libraries, offline Python wheels and separate Qwen4 and Flash Next DFlash2 helpers. Supply your own model shards. Start the local API and Studio with
+Extract `wizza-engine-v2.5.17-linux-x64.tar.gz` and open its directory. Run `sha256sum -c SHA256SUMS` before starting. Use a current NVIDIA driver, Python 3.12 or 3.14 and the matching `python3-venv`. The package includes CUDA runtime libraries, offline Python wheels and separate Qwen4 and Flash Next DFlash2 helpers. Supply your own model shards. Start the local API and Studio with
 
 ```bash
 bash start-wizza-linux.sh models/qwen4-35b-a3b-iq4-xs-atomic --mode focus
@@ -135,22 +135,17 @@ bash start-wizza-linux.sh models/qwen4-35b-a3b-iq4-xs-atomic --mode focus
 
 For Flash Next, pass the folder containing its GGUF shards instead. The first run creates a local virtual environment. The Linux runtime covers native Qwen4 and Flash Next, with browser access on the server at `127.0.0.1:8090`. See [multi-GPU selection and verification](docs/release-2.5.11.md).
 
-**Building from source**
+### Build from Git
 
-The source tree excludes the trained drafter archives. Copy `bin/qwen4-dflash2-v1.zip` and `bin/flashnext-dflash2-v1.zip` from a runtime package for DFlash2.
-
-With Git, Python 3.10+, CMake, Ninja and the NVIDIA CUDA Toolkit installed, run the following commands.
+With the [build prerequisites](docs/linux-source.md#prerequisites) installed, the script downloads missing dependencies and checks the draft files before installing them.
 
 ```bash
-git clone --depth 1 --branch v2.5.16 https://github.com/siriwiz/wizza-engine.git
+git clone --depth 1 --branch v2.5.17 https://github.com/siriwiz/wizza-engine.git
 cd wizza-engine
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -U huggingface_hub jinja2 regex numpy
-hf download AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF --include 'Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-*-of-00002.gguf' --local-dir models/qwen4-35b-a3b-iq4-xs-atomic
-CUDA_ARCHS=native bash native-v2/build-dgx-spark.sh q4_lite
-bash start-wizza-linux.sh models/qwen4-35b-a3b-iq4-xs-atomic
+bash build-linux.sh
 ```
+
+Place your target GGUF shards in a model folder and use the launch command above.
 
 Open [localhost:8090](http://127.0.0.1:8090/) once the engine is ready.
 

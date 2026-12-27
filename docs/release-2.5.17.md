@@ -6,11 +6,9 @@
 - The console and telemetry report the worker's startup messages. Missing helpers and incompatible tokenizers have explicit fallback reasons.
 - On small RTX cards with 14–20 GiB of host RAM, AutoTune can reserve more room for frequently used experts when enough RAM is available. Linux also schedules speculative file reads by bandwidth. The target, sampling settings, output budget and context policy are unchanged.
 
-## Installing the update ZIP
+## Installation
 
-Use a complete Wizza Engine v2.5.16 Windows or Linux installation, or the v2.5.15 Linux server. Stop Wizza and back up any local changes to the server, tools or web files. Extract the ZIP into the Wizza folder, allowing replacement of the listed runtime files. Keep the existing executables, model files, settings and chat history. No desktop rebuild or separate Qwen4 draft download is needed. Restart Wizza and select the Qwen4 target.
-
-The ZIP includes bin/qwen4-dflash2-v1.zip. Leave this inner archive intact. The router restores the built-in draft and vocabulary at first use. An incompatible vocabulary will still fall back. Check the startup warning and the active drafter under hypercore.drafter in /api/wizza/telemetry. The offline updater does not fetch weights or overwrite model files.
+Download both Windows parts and extract .001 with 7-Zip. The prebuilt Linux server includes Qwen4 and Flash Next. For Muse Glimmer and NemoChonk on Linux, use the [offline source build](linux-source.md). Each package needs separate target GGUF weights.
 
 ## Verification scope
 
