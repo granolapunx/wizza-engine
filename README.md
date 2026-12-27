@@ -28,6 +28,8 @@
 
 ## Get started
 
+[What's new in the v2.5.19 source](docs/release-2.5.19.md) · The downloads below are v2.5.18.
+
 | Platform | Download | First step |
 | --- | --- | --- |
 | Windows 10/11 x64 | [Desktop part 1](https://github.com/siriwiz/wizza-engine/releases/download/v2.5.18/wizza-engine-v2.5.18-windows-x64.7z.001) + [part 2](https://github.com/siriwiz/wizza-engine/releases/download/v2.5.18/wizza-engine-v2.5.18-windows-x64.7z.002) | Save both together. Extract `.001` with [7-Zip](https://www.7-zip.org/). |

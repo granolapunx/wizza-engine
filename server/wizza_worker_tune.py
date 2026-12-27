@@ -1,6 +1,7 @@
 """Compare native workers on the resolved plan before serving any user request."""
 from dataclasses import dataclass
 from pathlib import Path
+import copy
 import hashlib
 import json
 import math
@@ -13,10 +14,12 @@ import time
 import wizza_autotune as tune
 import wizza_decode_tune as decode
 import wizza_native_draft as draft
+from wizza_phases import PhaseMeter
 from wizza_calibration import cache_file
 from wizza_router import q4, verified_worker
 
 _SAMPLE = 384
+_TASKS = ('code', 'structured', 'reasoning', 'long')
 _RAM_FLOOR = 2.0  # GiB still available after loading, including during prefill
 
 
@@ -28,11 +31,15 @@ class Choice:
 
     def restore(self, report, emit):
         self.config, self.fallback = self.fallback, None
+        workers = decode._arg(self.config['args'], '--pool-workers')
+        if workers:
+            report.pool_workers = int(workers)
         if self.path:
             try:
                 decode._write(self.path, dict(key=self.path.stem, failed=True))
             except OSError:
                 pass
+        report.ple_io = decode._arg(self.config['args'], '--ple-io')
         msg = "Allbits startup failed. Retrying the verified Direct worker."
         report.warnings.append(msg)
         emit(msg)
@@ -70,23 +77,24 @@ def _headroom(cfg, root):
     # Do not repeat this allocation just for calibration on a busy host.
     pack = root / decode._arg(cfg['args'], '--pack')
     size = (cfg.get('_flash_layout') or {}).get('expert_bytes') or tune._qwen4_expert_bytes(pack)
-    return max(8, size / 2**30 + 6)
+    return max(8, size / 2**30 + 6) + cfg.get('_ple_reserve_gib', 0)
 
 
 def _length(args):
     ctx = int(decode._arg(args, '--max-context') or 0)
     resident = int(decode._arg(args, '--kv-resident') or 0)
-    # Exercise host KV streaming when selected, otherwise use a full 16K input.
-    return min(ctx - _SAMPLE - 8, 102897 if resident else 16384)
+    # Probe a KV spill when practical. Cap the synthetic prompt at the
+    # previous long-probe size. This never changes the serving context.
+    return min(ctx - _SAMPLE - 8, max(16384, min(102897, resident + 4096)))
 
 
 def _path(pair, report, root, length):
     hw = report.hardware
     gpu = hw.device(report.primary_gpu_index)
-    cfg, other = pair
+    cfg, other = pair[:2]
     # Include both executables, all shards, final CPU and draft plan, driver and device.
     ident = [draft._key(cfg, report, root, {}), cache_file(other, hw, gpu, root).stem,
-             hw.l3_cores, int(hw.ram_avail_gib // 8), length,
+             hw.l3_cores, int(hw.ram_avail_gib // 8), length, [(x['args'],x['env']) for x in pair[2:]],
              hashlib.sha256(Path(__file__).read_bytes()).hexdigest()]
     digest = hashlib.sha256(json.dumps(ident).encode()).hexdigest()[:24]
     return root / 'cache' / 'autotune' / ('worker-' + digest + '.json')
@@ -112,9 +120,17 @@ def _quality(engine, tok, *, answer_field=True):
                                      enable_thinking=False, reasoning_effort='off')[1]
         # Flash Next already opens the answer in its chat template. Adding
         # another label can cause an immediate EOS, even on a valid model.
+        options = {}
         if answer_field:
-            ids = ids + tok.encode('Answer: ')
-        tokens = list(engine.generate(ids, 384, dict(temperature=0, seed=42), thinking_on=False))
+            if expected.startswith('['):
+                # A prefixed prose field changes a raw JSON request. Use the
+                # native chat template and grade the complete response below.
+                options = dict(meter=PhaseMeter(False, tok.think_end_id, tok.eos_ids),
+                               prompt_tail_text=question)
+            else:
+                ids = ids + tok.encode('Answer: ')
+        tokens = list(engine.generate(ids, 384, dict(temperature=0, seed=42),
+                                      thinking_on=False, **options))
         info = engine.last_done
         if info.get('reused') or info.get('prompt_tokens') != len(ids):
             raise ValueError('invalid quality probe')
@@ -149,8 +165,11 @@ def _prompts(tok, length, thinking):
     long = sample[:offset] + data[:length-len(sample)] + sample[offset:]
     if len(long) != length:
         raise ValueError('invalid long sample')
+    reasoning = chat('Compare three designs for crash recovery in a distributed indexing service. '
+                     'Explain the invariants, failure scenarios and cost of each design. Include '
+                     'a worked example, test plan and deployment checklist in about 900 words.')
     return [(chat('Explain how a stack works in detail.'), thinking), (short, thinking),
-            (structured, False), (long, thinking)]
+            (structured, False), (reasoning, thinking), (long, thinking)]
 
 
 def _timing(text):
@@ -159,6 +178,37 @@ def _timing(text):
     if not stage:
         raise ValueError('missing native stage timing')
     return dict(graph_ms=sum(map(float, graphs)), stage_ms=float(stage[-1]))
+
+
+def _timed_row(engine, ids, thinking, log, task, tok=None):
+    # Only synthetic probes reach this method. EOS is a valid answer, not
+    # evidence that a worker failed. Never pad output or time a partial sample.
+    for attempt in range(3):
+        mark = log.stat().st_size
+        sample = dict(temperature=0 if task == 'structured' else .6,
+                      seed=42 + attempt, top_p=.95, top_k=20)
+        # The API supplies the end of reasoning and the user text. Without
+        # them the probe silently disables phase tracking and code rows.
+        options = {}
+        if tok is not None:
+            options['meter'] = PhaseMeter(thinking, tok.think_end_id, tok.eos_ids)
+            options['prompt_tail_text'] = tok.decode(ids[-8192:])
+        tokens = list(engine.generate(ids, _SAMPLE, sample, thinking_on=thinking, **options))
+        info = engine.last_done
+        if info.get('reused') or info.get('prompt_tokens') != len(ids):
+            raise ValueError(f'{task}: reused or mismatched input')
+        if info.get('finish') == 'stop' and len(tokens) < _SAMPLE:
+            continue
+        if (info.get('finish') != 'length' or len(set(tokens)) < 12
+                or len(tokens) != _SAMPLE or info.get('produced') != _SAMPLE):
+            raise ValueError(f'{task}: incomplete native sample')
+        with log.open('rb') as f:
+            f.seek(mark)
+            timing = _timing(f.read().decode('utf8', errors='replace'))
+        return dict(n=len(ids), output=len(tokens), task=task, retries=attempt,
+                    digest=hashlib.sha256(json.dumps(tokens).encode()).hexdigest(),
+                    prefill_ms=float(info['prompt_ms']), decode_ms=float(info['decode_ms']), **timing)
+    raise ValueError(f'{task}: early EOS on all timing attempts')
 
 
 def _measure(cfg, tok, prompts, log, deadline):
@@ -191,24 +241,16 @@ def _measure(cfg, tok, prompts, log, deadline):
             if min(free) < _RAM_FLOOR:
                 raise RuntimeError('RAM pressure during worker load') from None
             raise
-        rows = []
-        for i, (ids, thinking) in enumerate(prompts):
-            mark = log.stat().st_size
-            sample = dict(temperature=.6 if i in (1, 3) else 0, seed=42, top_p=.95, top_k=20)
-            tokens = list(engine.generate(ids, _SAMPLE if i else 24, sample, thinking_on=thinking))
-            if not i:
-                checks = _quality(engine, tok, answer_field=thinking)
-                continue
-            info = engine.last_done
-            if (info.get('reused') or info.get('prompt_tokens') != len(ids)
-                    or info.get('finish') != 'length' or len(set(tokens)) < 12 or len(tokens) != _SAMPLE or info.get('produced') != _SAMPLE):
-                raise ValueError('incomplete or reused native sample')
-            with log.open('rb') as f:
-                f.seek(mark)
-                timing = _timing(f.read().decode('utf8', errors='replace'))
-            rows.append(dict(n=len(ids), output=len(tokens), digest=hashlib.sha256(json.dumps(tokens).encode()).hexdigest(),
-                             prefill_ms=float(info['prompt_ms']), decode_ms=float(info['decode_ms']), **timing))
-        native = decode.kernel_status(log.read_text('utf8', errors='replace'))
+        ids, thinking = prompts[0]
+        list(engine.generate(ids, 24, dict(temperature=0, seed=42, top_p=.95, top_k=20),
+                             thinking_on=thinking))
+        checks = _quality(engine, tok, answer_field=thinking)
+        rows = [_timed_row(engine, ids, think, log, task, tok if thinking else None)
+                for task, (ids, think) in zip(_TASKS, prompts[1:], strict=True)]
+        text = log.read_text('utf8', errors='replace')
+        if cfg.get('_ple_reserve_gib') and 'PLE table locked in RAM' not in text:
+            raise RuntimeError('PLE lock unavailable')
+        native = decode.kernel_status(text)
         return dict(rows=rows, checks=checks, slots=native['slots'], free=min(free))
     finally:
         done.set()
@@ -221,13 +263,14 @@ def _reject(base, alt, length):
     for run in (base, alt):
         if (not math.isfinite(run['free']) or run['free'] < _RAM_FLOOR
                 or type(run['slots']) is not int or run['slots'] <= 0
-                or len(run['rows']) != 3 or run['rows'][-1]['n'] != length
+                or len(run['rows']) != len(_TASKS) or run['rows'][-1]['n'] != length
                 or len(run['checks']) != len(_CHECKS) or any(type(v) is not bool for v in run['checks'])):
             return 'incomplete measurements'
-    if (sum(alt['checks']) < len(_CHECKS)-1
-            or any(a and not b for a,b in zip(base['checks'],alt['checks']))):
-        return f"Allbits reference checks {sum(alt['checks'])}/{len(_CHECKS)}"
-    for a, b in zip(base['rows'], alt['rows']):
+    if sum(alt['checks']) < len(_CHECKS)-1:
+        return 'multiple failed reference checks'
+    for task, a, b in zip(_TASKS, base['rows'], alt['rows']):
+        if a.get('task') != task or b.get('task') != task:
+            return 'different tasks'
         if not 0 < a['n'] <= length or a['n'] != b['n']:
             return 'different inputs'
         for row in (a,b):
@@ -240,7 +283,9 @@ def _reject(base, alt, length):
                 or b['stage_ms'] > max(.5, a['stage_ms'] * 1.25)):
             return 'graph or staging regression'
         if (b['decode_ms'] > 1.20*a['decode_ms']
-                or b['prefill_ms'] > 1.20*a['prefill_ms'] + 20):
+                or (b['prefill_ms'] > 1.20*a['prefill_ms'] + 20
+                    and (task == 'long' or b['prefill_ms'] + b['decode_ms']
+                         > 1.08*(a['prefill_ms'] + a['decode_ms'])))):
             return 'large single-task regression'
     return ''
 
@@ -262,26 +307,117 @@ def _decision(trials, length):
     elapsed = ('decode_ms', 'prefill_ms')
     gain = 100 * (total(0,decode) / total(1,decode) - 1)
     detail = f'Allbits pooled decode {gain:+.1f}%'
-    for i, label in enumerate(('code', 'structured', 'long')):
-        if (total(1,decode,i) > 1.04*total(0,decode,i)
-                or total(1,elapsed,i) > 1.04*total(0,elapsed,i)):
+    # A one-off miss can occur on either side of an A/B then B/A run.
+    # Preserve the pass count for *each* question, not just the total score.
+    counts = [[sum(pair[w]['checks'][i] for pair in trials)
+               for i in range(len(_CHECKS))] for w in (0, 1)]
+    if any(b < a for a,b in zip(*counts)):
+        return False, f'lower reference accuracy · {detail}'
+    for i, label in enumerate(_TASKS):
+        if (total(1,decode,i) > 1.06*total(0,decode,i)
+                or total(1,elapsed,i) > 1.08*total(0,elapsed,i)):
             return False, f'{label} regression · {detail}'
-    # A repeatable correctness difference takes priority inside the timing
-    # noise band, including when the faster launch order changes.
-    better = (all(all(alt['checks']) for _,alt in trials)
-              and any(not any(results) for results in zip(*(base['checks'] for base, _ in trials))))
-    if (better and gain >= -2 and total(1,elapsed) <= 1.02*total(0,elapsed)
-            and all(total(1,decode,passes=[pair]) <= 1.10*total(0,decode,passes=[pair])
-                    for pair in trials)):
-        return True, f'repeated reference advantage · {detail}'
-    for pair in trials:
-        if total(1,decode,passes=[pair]) > 1.02*total(0,decode,passes=[pair]):
-            return False, f'inconsistent passes · {detail}'
     if total(1,elapsed) > total(0,elapsed):
         return False, f'longer total time · {detail}'
+    # Background work can perturb one pass. Require a majority of matched
+    # decode wins if launch order reverses a result, and cap the worse pass.
+    worst = max(total(1,decode,passes=[pair]) / total(0,decode,passes=[pair])
+                for pair in trials)
+    wins = sum(y['decode_ms'] < x['decode_ms'] for a,b in trials
+               for x,y in zip(a['rows'],b['rows']))
+    if worst > 1.05 or (worst > 1.02 and wins <= len(_TASKS)):
+        return False, f'inconsistent passes · {detail}'
     if gain < 2:
+        # A repeatable quality win can break a tie, never buy slower decode.
+        if gain >= 0 and all(x == len(trials) for x in counts[1]) and 0 in counts[0]:
+            return True, f'repeated reference advantage · {detail}'
         return False, f'insufficient gain · {detail}'
     return True, detail
+
+
+def _lineup(pair, raw, report):
+    # The Qwen4 host participates in the expert pool. Test room for that
+    # thread on the same L3 domain. Keep Flash's independent Turbo schedule.
+    alt = pair[1]
+    args, hw = alt['args'], report.hardware
+    if (not Path(alt['exe']).stem.startswith('wizza-engine-')
+            or hw.l3_cores < 3 or hw.is_hybrid_intel
+            or decode._arg(args, '--pool-workers') != str(hw.l3_cores)
+            or decode._arg(args, '--host-core') != 'last'
+            or set(args).intersection(('--pool-affinity','--pool-cores','--no-host-worker','--pool-tasks'))
+            or set(raw.get('args', ())).intersection(('--pool-workers','--host-core','--pool-affinity'))
+            or any(k in os.environ or k in alt.get('env', {}) or k in raw.get('env', {}) for k in
+                   ('WIZZA_POOL_WORKERS','WIZZA_POOL_CORES','WIZZA_HOST_CORE','WIZZA_ADA_SCHEDULE'))):
+        return pair
+    local = decode.variant(alt, 'locality')
+    # Only vary the proposal cutoff when using the native default. The
+    # target still verifies every draft and the sampler is unchanged.
+    if (decode._arg(args,'--draft-conf') == '0.32' and decode._arg(raw.get('args', ()), '--draft-conf') in (None, '0.32')
+            and '--draft-costs' not in args and '--draft-cap' in args):
+        tune._set_arg(local['args'], '--draft-conf', '0.20')
+    return (*pair, local)
+
+
+def _profiles(pair, raw, report, root, available):
+    # A matching old cache key is sufficient for migration, but not necessary
+    # for a new A/B trial. Never reuse old times to pick a winner.
+    if len(pair) != 3:
+        return pair
+    local = pair[2]
+    args = local['args']
+    if (not raw.get('_auto_ada') or getattr(report, 'preset_kind', '') != 'focus'
+            or decode._arg(args, '--draft-conf') != '0.20'
+            or decode._arg(args, '--spec') != '8' or decode._arg(args, '--draft-cap') != '8'
+            or decode._arg(args, '--ple-io') != 'mmap'
+            or 'IQ4_XS' not in Path(decode._arg(args, '--native')).name.upper()
+            or local.get('_df2_quant', 'Q4') != 'Q4'):
+        return pair
+    candidate = copy.deepcopy(local)
+    gpu = report.hardware.device(report.primary_gpu_index)
+    tune._stable_qwen4_schedule(candidate, gpu, root, [])
+    if ('WIZZA_SPEC_FIXED_TABLE' not in candidate['env']
+            or 'WIZZA_SPEC_FIXED_TABLE' in local['env']):
+        return pair
+    # Windows prefetches PLE rows after drafting. Lock only a dedicated
+    # shard when enough physical memory remains for experts, chat and OS.
+    shard = decode._arg(args, '--ple-gguf')
+    if (os.name == 'nt' and shard and decode._arg(raw.get('args', ()), '--ple-io') in (None,'mmap')
+            and 'WIZZA_PLE_IO' not in os.environ
+            and 'WIZZA_PLE_AUTO_RAM' not in os.environ
+            and 'WIZZA_PLE_AUTO_RAM' not in candidate['env']):
+        path = root / shard
+        if path.is_file() and not path.samefile(root / decode._arg(args, '--native')):
+            reserve = path.stat().st_size / 2**30 + 2
+            if available >= _headroom(candidate, root) + reserve:
+                candidate['_ple_reserve_gib'] = reserve
+                tune._set_arg(candidate['args'], '--ple-io', 'ram')
+    return (*pair, candidate)
+
+
+_NAMES = ('Direct','Allbits','Allbits-host-local','Allbits-stable')
+
+
+def _fastest(trials, length, count):
+    if not isinstance(trials, list) or not trials or any(len(t) != count for t in trials):
+        return 0, 'worker count mismatch'
+    winners, reasons = [], []
+    for i in range(1, count):
+        matched = [[t[0], t[i]] for t in trials]
+        win, why = _decision(matched, length)
+        reasons.append(_NAMES[i] + ' ' + why.replace('Allbits pooled decode', 'pooled decode'))
+        if win:
+            winners.append((sum(row['decode_ms'] for t in trials for row in t[i]['rows']), i))
+    # An optional schedule must preserve the reference checks passed by
+    # the winning ordinary worker as well as Direct.
+    ordinary = [entry for entry in winners if entry[1] < 3]
+    if ordinary and any(i == 3 for _, i in winners):
+        ref = min(ordinary)[1]
+        if any(sum(t[3]['checks'][j] for t in trials) < sum(t[ref]['checks'][j] for t in trials)
+               for j in range(len(_CHECKS))):
+            reasons.append('stable schedule failed incumbent check')
+            winners = ordinary
+    idx = min(winners)[1] if winners else 0
+    return idx, ' | '.join(reasons)
 
 
 def _compare(pair, root, length, emit):
@@ -289,22 +425,36 @@ def _compare(pair, root, length, emit):
     tok = WizzaTokenizer(root / pair[0]['tokenizer'])
     thinking = not Path(pair[0]['exe']).stem.startswith('wizza-flashnext')
     prompts = _prompts(tok, length, thinking)
-    deadline = time.monotonic() + 360
+    deadline = time.monotonic() + 720
     trials = []
     with tempfile.TemporaryDirectory(prefix='wizza-worker-') as tmp:
-        for order in ((0,1), (1,0)):
-            runs = [None, None]
-            for i in order:
+        for reverse in (False, True):
+            order = range(len(pair))
+            runs = [None] * len(pair)
+            for i in (reversed(order) if reverse else order):
                 cfg = pair[i]
-                name = 'Allbits' if i else 'Direct'
-                emit(f'AutoTune {name} · code / JSON / {length:,} tokens · pass {len(trials)+1}')
+                name = _NAMES[i]
+                emit(f'AutoTune {name} · code / JSON / reasoning / {length:,} tokens · pass {len(trials)+1}')
                 log = Path(tmp)/f'{len(trials)}-{name}.log'
-                runs[i] = _measure(cfg, tok, prompts, log, deadline)
+                try:
+                    runs[i] = _measure(cfg, tok, prompts, log, deadline)
+                except (RuntimeError, OSError, ValueError) as exc:
+                    # A failed optional memory placement must not discard
+                    # successful Direct and Allbits measurements.
+                    if i != 3 or time.monotonic() >= deadline:
+                        raise
+                    emit(f'AutoTune skipped {_NAMES[i]} ({exc})')
+                    runs.pop()
+                    for previous in trials:
+                        previous.pop()
+                    pair = pair[:3]
+                    continue
                 emit(f"{name} · " + ' / '.join(
                     f"{_SAMPLE*1000/r['decode_ms']:.1f} tok/s" for r in runs[i]['rows'])
+                    + f" · EOS retries {sum(r.get('retries', 0) for r in runs[i]['rows'])}"
                     + f" · checks {sum(runs[i]['checks'])}/{len(_CHECKS)} · min RAM {runs[i]['free']:.1f} GiB · {runs[i]['slots']} slots")
             trials.append(runs)
-            if _reject(*runs, length):
+            if all(_reject(runs[0], contender, length) for contender in runs[1:]):
                 break
     return trials
 
@@ -328,6 +478,7 @@ def select(cfg, raw, report, root, emit):
                 or base['env'].get('WIZZA_DECODE_TIMING') == '0'):
             emit(f'AutoTune Direct · constrained plan · PLE {ple} · RAM {available:.1f} GiB · probe needs {required:.1f} GiB')
             return choice
+        pair = _profiles(_lineup(pair, raw, report), raw, report, root, available)
         path = _path(pair, report, root, length)
         record = None
         age = time.time()-path.stat().st_mtime if path.is_file() else -1
@@ -337,7 +488,12 @@ def select(cfg, raw, report, root, emit):
             record = json.loads(path.read_bytes())
             if record.get('key') != path.stem:
                 raise ValueError('invalid worker cache key')
-        if record and (not record.get('failed') or age < 3600):
+        if record and record.get('failed') and age < 300:
+            msg = 'AutoTune Direct · recent calibration failure · retry after cooldown'
+            report.changes.append(msg)
+            emit(msg)
+            return choice
+        if record and not record.get('failed'):
             trials = record.get('trials', [])
             source = 'cached'
         else:
@@ -348,15 +504,28 @@ def select(cfg, raw, report, root, emit):
                 emit(f'AutoTune Direct · probe incomplete ({exc})')
                 decode._write(path, dict(key=path.stem, failed=True))
                 return choice
-            decode._write(path, dict(key=path.stem, trials=trials))
+            if len(pair) == 4 and trials and all(len(t) == 3 for t in trials):
+                pair = pair[:3]  # partial lineup is valid only for this boot
+            elif len(trials) == 2 or (len(trials) == 1 and len(trials[0]) == len(pair) and all(
+                    _reject(trials[0][0], candidate, length) for candidate in trials[0][1:])):
+                decode._write(path, dict(key=path.stem, trials=trials))
             source = 'measured'
-        win, reason = _decision(trials, length)
-        name = 'Allbits' if win else 'Direct'
-        msg = f'AutoTune {name} · {source} · PLE {ple} · code / JSON / {length:,} tokens · {reason}'
+        idx, reason = _fastest(trials, length, len(pair))
+        name = 'Allbits' if idx else 'Direct'
+        if idx >= 2:
+            if tune._probe_ram()[1] < _headroom(pair[idx], root):
+                emit('AutoTune Direct · RAM changed since calibration')
+                return choice
+            ple = decode._arg(pair[idx]['args'], '--ple-io')
+            reason = f'selected {_NAMES[idx]} · ' + reason
+        msg = f'AutoTune {name} · {source} · PLE {ple} · code / JSON / reasoning / {length:,} tokens · {reason}'
         report.changes.append(msg)
         emit(msg)
-        if win:
-            return Choice(alt, base, path)
+        if idx:
+            if idx >= 2:
+                report.ple_io = ple
+                report.pool_workers = int(decode._arg(pair[idx]['args'], '--pool-workers'))
+            return Choice(pair[idx], base, path)
     except Exception as exc:
         report.warnings.append(f'Native worker calibration skipped: {exc}')
         emit(f"AutoTune retaining {Path(choice.config['exe']).name} · {exc}")

@@ -1,5 +1,5 @@
 """
-WIZZA ENGINE v2.5.18 | NATIVE PROCESS BRIDGE, NVML TELEMETRY & LOG PARSER
+WIZZA ENGINE v2.5.19 | NATIVE PROCESS BRIDGE, NVML TELEMETRY & LOG PARSER
 ======================================================================
 100% pure Wizza implementation using Python stdlib + ctypes (nvml.dll / kernel32.dll).
 Zero dependency on external control packages.
@@ -259,6 +259,8 @@ class WizzaLogParser:
     RE_RESTORE = re.compile(r"conversation cache: restored (\d+) tokens.*? in ([\d.]+) ms")
     RE_WARM = re.compile(r"window warm-up: ms per width ([^,]+), total (\d+) ms")
     RE_VRAM_FREE = re.compile(r"(\d+) MiB of VRAM free with everything loaded")
+    # A complete VirtualAlloc large-page arena does not include a percentage.
+    RE_FULL_LP = re.compile(r"expert arena: .*?\blarge pages \(2097152 B\)")
     RE_LP = re.compile(r"chunked large pages \((\d+) of (\d+) MiB, ([\d.]+)% on 2097152 B pages\)")
     RE_GRAPH_CAP = re.compile(r"captured the (\d+)-token window.*? in ([\d.]+) ms")
 
@@ -482,6 +484,9 @@ class WizzaLogParser:
             s["prompt_kernels_line"] = m.group(1).strip()
             return
 
+        if self.RE_FULL_LP.search(stripped):
+            s["large_pages_pct"] = 100.0
+            return
         m = self.RE_LP.search(stripped)
         if m:
             s["large_pages_pct"] = float(m.group(3))
@@ -724,7 +729,7 @@ class WizzaEngineBridge:
                     say("mtp", f"[wizza] boot 2/6  HyperMTP draft layer ready: {detail}")
                 elif "PLE on" in s:
                     say("ple", "[wizza] boot 2/6  " + s.split("generate:", 1)[-1].strip())
-                elif "chunked large pages" in s:
+                elif "chunked large pages" in s or WizzaLogParser.RE_FULL_LP.search(s):
                     info = s.split("expert arena:", 1)[-1].strip()
                     say("lp", f"[wizza] boot 3/6  2MB Large Pages active: {info}")
                 elif " loaded " in s and "GiB at" in s:

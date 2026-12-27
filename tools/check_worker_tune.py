@@ -17,8 +17,8 @@ import wizza_autotune as tune
 
 def result(speed=1):
     return dict(slots=3000, checks=[True]*len(w._CHECKS), free=12, rows=[
-        dict(n=n, output=w._SAMPLE, digest='e'*64, prefill_ms=p*speed, decode_ms=1000*speed,
-             graph_ms=g, stage_ms=.1) for n,p,g in [(40, 100, 0), (80, 180, 0), (16384, 5000, 50)]])
+        dict(task=task, n=n, output=w._SAMPLE, digest='e'*64, prefill_ms=p*speed, decode_ms=1000*speed,
+             graph_ms=g, stage_ms=.1) for task,(n,p,g) in zip(w._TASKS, [(40, 100, 0), (80, 180, 0), (70, 160, 0), (16384, 5000, 50)])])
 
 
 class WorkerTest(unittest.TestCase):
@@ -48,6 +48,16 @@ class WorkerTest(unittest.TestCase):
         cfg=cfg or self.base
         return w.select(cfg,cfg,self.report,self.root,lambda msg: None)
 
+    def test_expert_large_page_telemetry(self):
+        from wizza_engine import WizzaLogParser
+        prefix = 'wizza generate: expert arena: cudaHostRegister PORTABLE ok; '
+        for note, pct in [('large pages (2097152 B)', 100.0),
+                          ('chunked large pages (16768 of 17764 MiB, 94.4% on 2097152 B pages)', 94.4),
+                          ('normal pages', 0.0)]:
+            parser = WizzaLogParser(self.root/'engine.log')
+            parser._ingest(prefix + note)
+            self.assertEqual(parser.state['large_pages_pct'], pct)
+
     def test_generations_and_modes(self):
         for cc in (75,86,87,89,120,121):
             self.hw.gpus[0].cc_major,self.hw.gpus[0].cc_minor=divmod(cc,10)
@@ -75,7 +85,7 @@ class WorkerTest(unittest.TestCase):
         for field,value in [('graph_ms',1332),('stage_ms',22.46),('decode_ms',1120),
                             ('decode_ms',float('nan')),('prefill_ms',6500),('digest','invalid'),
                             ('n',17), ('output',12)]:
-            for i in range(3):
+            for i in range(len(w._TASKS)):
                 a,b=result(),result(.9)
                 b['rows'][i][field]=value
                 self.assertFalse(w._decision([[a,b],[a,b]],16384)[0], (field,i))
@@ -121,7 +131,7 @@ class WorkerTest(unittest.TestCase):
     def test_repeated_advantage_with_order_noise(self):
         trials=[[result(),result(1.05)],[result(),result(.97)]]
         for a,b in trials:a['checks'][0]=False
-        self.assertTrue(w._decision(trials,16384)[0])
+        self.assertFalse(w._decision(trials,16384)[0])  # slower despite quality win
         trials[1][0]['checks'][:2]=[True,False]
         self.assertFalse(w._decision(trials,16384)[0])
         trials[1]=[result(),result(1.03)]
@@ -144,8 +154,15 @@ class WorkerTest(unittest.TestCase):
         tok.render_chat_prompt.return_value=('',[1])
         tok.encode.return_value=[2]
         engine.last_done=dict(prompt_tokens=2,finish='stop',reused=0)
+        def generated(ids, *args, **kwargs):
+            engine.last_done['prompt_tokens'] = len(ids)
+            return [1]
+        engine.generate.side_effect = generated
         tok.decode.side_effect=['C\\nActually B', '**584**', '173', '16x', '[2,9,14,31] extra']
         self.assertEqual(w._quality(engine,tok),[False,True,False,False,False])
+        self.assertEqual(tok.encode.call_count, 4)
+        self.assertEqual(engine.generate.call_args.args[0], [1])
+        self.assertEqual(engine.generate.call_args.kwargs['prompt_tail_text'], w._CHECKS[-1][0])
         engine.last_done['finish']='length'
         tok.decode.side_effect=[answer for _,answer in w._CHECKS]
         self.assertFalse(any(w._quality(engine,tok)))
@@ -239,13 +256,212 @@ class WorkerTest(unittest.TestCase):
 
     def test_streaming_and_stage(self):
         args=self.base['args']+['--kv-resident','32768']
-        self.assertEqual(w._length(args),102897)
+        self.assertEqual(w._length(args),32768+4096)
         tune._set_arg(args,'--max-context','8192')
         self.assertLess(w._length(args)+w._SAMPLE,8192)
         self.assertEqual(w._timing('captured the 2-token window (sync no error) in 12.5 ms\n+ stage 0.08)'),
                          dict(graph_ms=12.5,stage_ms=.08))
         with self.assertRaises(ValueError):
             w._timing('incomplete')
+
+
+    def test_split_quality_miss_is_not_a_veto(self):
+        # Both workers miss exactly the same check once, in opposite orders.
+        runs=copy.deepcopy(self.tests)
+        runs[0][0]['checks'][-1]=runs[1][1]['checks'][-1]=False
+        self.assertTrue(w._decision(runs,16384)[0])
+        runs[0][0]['checks'][-1]=True
+        runs[0][0]['checks'][0]=False
+        self.assertFalse(w._decision(runs,16384)[0])
+
+    def test_measured_speed_wins_both_directions(self):
+        for ratio, expected in ((.89, True),(.995,False),(1.09,False)):
+            trials=[[result(),result(ratio)] for _ in range(2)]
+            self.assertIs(w._decision(trials,16384)[0],expected)
+        # Accuracy cannot compensate for lost decode throughput.
+        trials=[[result(),result(1.01)] for _ in range(2)]
+        for a,b in trials:a['checks'][-1]=False
+        self.assertFalse(w._decision(trials,16384)[0])
+
+    def test_early_stop_only_retries_the_synthetic_probe(self):
+        from unittest.mock import MagicMock
+        engine=MagicMock()
+        log=self.root/'timing.log'
+        log.touch()
+        ids=list(range(42))
+        def generate(seq,count,params,**kwargs):
+            self.assertEqual(seq,ids)
+            self.assertEqual(count,w._SAMPLE)
+            self.assertFalse(kwargs['thinking_on'])
+            first=params['seed']==42
+            with log.open('a') as f:
+                f.write('+ stage 1.75' if first else '+ stage 0.22')
+            engine.last_done=dict(reused=0,prompt_tokens=len(ids),finish='stop' if first else 'length',
+                                  produced=71 if first else count,prompt_ms=100.,decode_ms=550 if first else 3100.)
+            return range(engine.last_done['produced'])
+        engine.generate.side_effect=generate
+        row=w._timed_row(engine,ids,False,log,'code')
+        self.assertEqual([c.args[2]['seed'] for c in engine.generate.call_args_list],[42,43])
+        self.assertEqual((row['retries'],row['output'],row['decode_ms'],row['stage_ms']),(1,w._SAMPLE,3100.,.22))
+        engine.generate.reset_mock()
+        engine.generate.side_effect=None
+        engine.generate.return_value=list(range(71))
+        engine.last_done.update(finish='stop',produced=71)
+        with self.assertRaisesRegex(ValueError,'early EOS'):
+            w._timed_row(engine,ids,False,log,'code')
+        self.assertEqual(engine.generate.call_count,3)
+        engine.last_done.update(reused=3)
+        with self.assertRaisesRegex(ValueError,'reused'):
+            w._timed_row(engine,ids,False,log,'code')
+
+    def test_calibration_cooldown(self):
+        with patch.object(w,'_compare',side_effect=[TimeoutError(), self.tests]) as fn:
+            self.assertEqual(self.select().config,self.base)
+            self.assertEqual(self.select().config,self.base)
+            self.assertEqual(fn.call_count,1)
+            os.utime(self.path,(1,1))
+            self.assertEqual(self.select().config,self.alt)
+
+    def test_no_mixed_workloads(self):
+        runs=copy.deepcopy(self.tests)
+        runs[1][1]['rows'][1]['task']='reasoning'
+        self.assertFalse(w._decision(runs,16384)[0])
+
+    def test_pooled_win_in_both_task_types_under_noise(self):
+        trials=[[result(),result(.90)],[result(),result(1.04)]]
+        self.assertFalse(w._decision(trials,16384)[0])
+        trials[1][1]['rows'][2]['decode_ms']=970
+        self.assertTrue(w._decision(trials,16384)[0])
+        trials[1][1]['rows'][0]['decode_ms']=1180
+        self.assertFalse(w._decision(trials,16384)[0])
+
+    def test_locality_and_fallback(self):
+        self.hw.l3_cores = 6
+        args = self.base['args']
+        args.extend(['--pool-workers','6','--host-core','last','--draft-conf','0.32','--draft-cap','8'])
+        raw = dict(self.base, args=[])
+        alt = dict(self.alt, args=args)
+        pair=(self.base,alt)
+        self.assertEqual(w._lineup(pair,self.base,self.report),pair)
+        with patch.dict(os.environ,WIZZA_HOST_CORE='first'):
+            self.assertEqual(w._lineup(pair,raw,self.report),pair)
+        trials=[[result(),result(.96),result(.9)] for _ in range(2)]
+        with patch.object(w,'_compare',return_value=trials) as fn:
+            for _ in range(2):
+                choice=w.select(self.base,raw,self.report,self.root,lambda s:None)
+                self.assertEqual(self.report.pool_workers,5)
+                self.assertEqual(choice.config['exe'],alt['exe'])
+                self.assertEqual(w.decode._arg(choice.config['args'],'--host-core'),'first')
+                self.assertEqual(w.decode._arg(choice.config['args'],'--draft-conf'),'0.20')
+                self.assertEqual(choice.config['max_tokens'],self.base['max_tokens'])
+            self.assertEqual(fn.call_count,1)
+            self.assertEqual(choice.restore(self.report,lambda s:None),self.base)
+            self.assertEqual(self.report.pool_workers,6)
+        self.assertEqual(w.decode._arg(args,'--draft-conf'),'0.32')
+
+    def test_fastest_valid_candidate(self):
+        trials=[[result(),result(.90),result(.95)] for _ in range(2)]
+        self.assertEqual(w._fastest(trials,16384,3)[0],1)
+        trials[1][1]['checks'][0]=False
+        self.assertEqual(w._fastest(trials,16384,3)[0],2)
+        self.assertEqual(w._fastest(trials,16384,2)[0],0)
+
+    def test_veto_reused_without_promotion(self):
+        with patch.object(w,'_compare',return_value=[[result(),result(1.35)]]) as run:
+            for _ in range(2):
+                self.assertEqual(self.select().config,self.base)
+            self.assertEqual(run.call_count,1)
+
+    def test_api_phase_and_code_context(self):
+        from unittest.mock import MagicMock
+        engine,tok=MagicMock(),MagicMock()
+        tok.think_end_id=42
+        tok.eos_ids=[43]
+        tok.decode.return_value="Please write Python"
+        log=self.root/'phase.log'
+        log.touch()
+        def gen(ids,n,sample,**kw):
+            self.assertEqual(kw['meter'].end_id,42)
+            self.assertEqual(kw['prompt_tail_text'],tok.decode.return_value)
+            self.assertTrue(kw['thinking_on'])
+            self.assertNotIn('thinking_limit',kw)
+            engine.last_done=dict(reused=0,prompt_tokens=len(ids),finish='length',produced=n,
+                                  prompt_ms=320.,decode_ms=2800.)
+            log.write_text('+ stage 0.1')
+            return range(n)
+        engine.generate.side_effect=gen
+        w._timed_row(engine,[100,101],True,log,'code',tok)
+        tok.decode.assert_called_once_with([100,101])
+
+    def test_fixed_cost_candidate_is_guarded_and_optional(self):
+        self.report.preset_kind='focus'
+        self.hw.l3_cores=6
+        self.base['args'].extend(['--pool-workers','6','--host-core','last','--draft-conf','0.32',
+                                  '--draft-cap','8','--spec','8','--ple-gguf','rows.gguf'])
+        tune._set_arg(self.base['args'],'--native','model-IQ4_XS.gguf')
+        self.alt['args']=self.base['args']
+        raw=dict(self.base,args=['--ple-io','mmap'])
+        for n in ('model-IQ4_XS.gguf','rows.gguf'):
+            (self.root/n).write_bytes(b'abc')
+        pair=w._lineup((self.base,self.alt),raw,self.report)
+        def profiles(available):
+            return w._profiles(pair,raw,self.report,self.root,available)
+        with patch.object(tune,'_stable_qwen4_schedule',return_value=None):
+            self.assertIs(profiles(40),pair)
+        def stable(cfg,*args):
+            cfg['env']['WIZZA_SPEC_FIXED_TABLE']='12,14'
+        with patch.object(tune,'_stable_qwen4_schedule',side_effect=stable):
+            lo=profiles(9)
+            hi=profiles(40)
+            self.assertEqual(len(hi),4)
+            self.assertEqual(w.decode._arg(lo[3]['args'],'--ple-io'),'mmap')
+            self.assertEqual(w.decode._arg(hi[3]['args'],'--ple-io'),'ram' if os.name=='nt' else 'mmap')
+            self.assertEqual(w.decode._arg(pair[2]['args'],'--ple-io'),'mmap')
+            self.assertNotIn('WIZZA_SPEC_FIXED_TABLE',pair[2]['env'])
+            self.assertEqual(hi[3]['max_tokens'],self.base['max_tokens'])
+            self.assertEqual(hi[3]['reasoning_budget_tokens'],self.base['reasoning_budget_tokens'])
+            with patch.dict(os.environ,WIZZA_PLE_AUTO_RAM='0'):
+                self.assertEqual(w.decode._arg(profiles(40)[3]['args'],'--ple-io'),'mmap')
+            trials=[[result(),result(.97),result(.96),result(.87)] for _ in range(2)]
+            self.assertEqual(w._fastest(trials,16384,4)[0],3)
+            trials[0][-1]['checks'][2]=False
+            self.assertEqual(w._fastest(trials,16384,4)[0],2)
+            trials[0][0]['checks'][2] = False
+            self.assertTrue(w._decision([[t[0],t[3]] for t in trials],16384)[0])
+            self.assertEqual(w._fastest(trials,16384,4)[0],2)
+            self.report.preset_kind='turbo'
+            self.assertIs(profiles(40),pair)
+
+    def test_optional_ple_failure(self):
+        pair = [dict(self.base, tokenizer='tokenizer', index=i) for i in range(4)]
+        for fail_pass in (1, 2):
+            calls = []
+            def measure(cfg, *args):
+                calls.append(cfg['index'])
+                if cfg['index'] == 3 and calls.count(3) == fail_pass:
+                    raise RuntimeError('PLE lock unavailable')
+                return result(1 - cfg['index'] * .04)
+            with patch('wizza_tokenizer.WizzaTokenizer'), patch.object(w, '_prompts'), \
+                    patch.object(w, '_measure', side_effect=measure):
+                trials = w._compare(pair, self.root, 16384, lambda _: None)
+            self.assertEqual([len(t) for t in trials], [3, 3])
+            self.assertEqual(calls, [0, 1, 2] + [3] * fail_pass + [2, 1, 0])
+            self.assertEqual(w._fastest(trials, 16384, 3)[0], 2)
+
+    def test_unbranded_matrix(self):
+        for cc in (75,86,89,120):
+            gpu=self.hw.gpus[0]
+            gpu.cc_major,gpu.cc_minor=divmod(cc,10)
+            for gb in (6,8,12,16,24,32,48,96):
+                gpu.vram_total_mib,gpu.vram_free_mib=gb*1024,gb*900
+                for name in ('wizza-engine-direct','wizza-flashnext'):
+                    self.base['exe']='bin/'+name
+                    self.alt['exe']='bin/'+name.split('-direct')[0]+'-allbits'
+                    for ratio in (.90,1.05):
+                        self.path.unlink(missing_ok=True)
+                        trials=[[result(),result(ratio)] for _ in range(2)]
+                        with self.subTest(cc=cc,gb=gb,name=name,ratio=ratio), patch.object(w,'_compare',return_value=trials):
+                            self.assertEqual(self.select().config,self.alt if ratio<1 else self.base)
 
 if __name__=='__main__':
     unittest.main()

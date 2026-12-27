@@ -1,4 +1,4 @@
-DFlash2 notices for Wizza Engine v2.5.18 Linux x64
+DFlash2 notices for Wizza Engine Linux x64
 
 Qwen4
 The RadixArk DFlash2 Q4 pack, configuration, draft vocabulary and expert profile are bundled unchanged, as described by Wizza in docs/qwen4-builtin.md.

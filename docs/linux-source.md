@@ -1,4 +1,4 @@
-# Linux source build for Wizza Engine v2.5.18
+# Linux source build for Wizza Engine
 
 From an extracted source directory on the target Linux machine, run
 
@@ -29,6 +29,12 @@ The script creates a local .venv using Python 3.11+ and builds for the first vis
 The full source bundle includes five DFlash2 files, the pinned Dense source archive and local Python wheels for Linux x86-64 CPython 3.12 and 3.14. Set WIZZA_PYTHON=python3.12 when needed before the first build. The driver, toolkit, build tools and target GGUF weights are separate.
 
 The small source archive downloads Python dependencies, the pinned llama.cpp source, and, if the drafts are missing, both Windows v2.5.16 release volumes (about 3.6 GB total). Only the five specified draft data files are extracted. The installer checks SHA-256 hashes before installation. To reuse an existing set, point WIZZA_DRAFT_DIR at the extracted bin directory or a directory containing both volumes. A conflicting draft stops installation. Keep the inner ZIP files intact.
+
+## AutoTune on Linux
+
+The default build installs one CUDA worker for each Qwen family. Each supports multiple quantizations. AutoTune still configures the worker and checks DFlash2 eligibility. It only times Direct against Allbits if two compatible workers are installed and the active worker belongs to that pair.
+
+The Windows IQ4_XS Focus profile can also try a fixed DFlash2 cost table and locking a separate PLE shard in RAM. Linux uses its own memory plan. WSL2 users can reduce cross-filesystem reads by keeping the GGUF shards on a Linux filesystem.
 
 ## Launch
 
