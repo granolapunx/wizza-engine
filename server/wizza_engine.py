@@ -1,5 +1,5 @@
 """
-WIZZA ENGINE v2.5.16 — NATIVE PROCESS BRIDGE, NVML TELEMETRY & LOG PARSER
+WIZZA ENGINE v2.5.17 — NATIVE PROCESS BRIDGE, NVML TELEMETRY & LOG PARSER
 ======================================================================
 100% pure Wizza implementation using Python stdlib + ctypes (nvml.dll / kernel32.dll).
 Zero dependency on external control packages.
@@ -286,10 +286,10 @@ class WizzaLogParser:
             "kv_gib": 0.21,
             "kv_max_gib": 2.84,
             "pcie_bw_gbs": 26.9,
-            "mtp_format": "native IQ4_NL/IQ4_NL",
-            "mtp_vram_mib": 562,
-            "mtp_draft_vocab": 72058,
-            "mtp_head_mib": 79.2,
+            "mtp_format": "",
+            "mtp_vram_mib": 0,
+            "mtp_draft_vocab": 0,
+            "mtp_head_mib": 0.0,
             "prompt_kernels_line": "40/40 fused CUDA Q4_K + Q5_K kernels",
             "large_pages_pct": 0.0,
             "vram_free_loaded_mib": 0,
@@ -546,6 +546,20 @@ class EngineError(RuntimeError):
         self.error_code = error_code
 
 
+def native_draft_status(log, args, quant="Q4"):
+    """Only count positive startup messages, never CLI paths or a previous process."""
+    df2 = any(line.startswith(("wizza serve: DFlash2 drafter on (", "wizza generate: DFlash2 drafter on ("))
+              for line in log.splitlines())
+    mtp = any(line.startswith("wizza mtp: draft layer loaded (") for line in log.splitlines())
+    if df2:
+        return ("Hybrid MTP + " if mtp else "") + "DFlash2 " + quant
+    if mtp:
+        return "Native MTP"
+    if "--draft-model" in args or "--mtp" in args:
+        return "Unconfirmed"
+    return "Native target only"
+
+
 class WizzaEngineBridge:
     """Manages the resident wizza-engine.exe --serve process over stdin/stdout pipe."""
 
@@ -603,6 +617,7 @@ class WizzaEngineBridge:
         self.env_cfg: dict[str, str] = {str(k): str(v) for k, v in (cfg.get("env") or {}).items()}
         self.lib_dirs: list[str] = list(cfg.get("lib_dirs") or [])
         self.auto_lang_drafter = self.env_cfg.get("WIZZA_DRAFT_AUTO_LANG") == "1"
+        self.native_drafter = "Unconfirmed"
         self.phase_supported = False
         self.hold_supported = False
         self.code_rows = None
@@ -739,6 +754,7 @@ class WizzaEngineBridge:
             self._lines.put(None)
 
     def start(self, ready_timeout_s: float = 300.0) -> None:
+        self.native_drafter = "Unconfirmed"
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         start_offset = self.log_path.stat().st_size if self.log_path.is_file() else 0
         self._log_fh = self.log_path.open("a", encoding="utf-8", errors="replace", buffering=1)
@@ -789,12 +805,16 @@ class WizzaEngineBridge:
                             k, v = part.split("=", 1)
                             self.info[k] = v
                 elif line.startswith("READY"):
+                    with self.log_path.open("rb") as boot:
+                        boot.seek(start_offset)
+                        startup = boot.read().decode("utf8", "replace")
                     if self.cfg.get("_require_p2p"):
                         from wizza_multigpu import direct_ready
-                        with self.log_path.open("rb") as boot:
-                            boot.seek(start_offset)
-                            if not direct_ready(boot.read().decode("utf8", "replace")):
-                                raise EngineError("Native peer cache did not confirm direct P2P")
+                        if not direct_ready(startup):
+                            raise EngineError("Native peer cache did not confirm direct P2P")
+                    self.native_drafter = native_draft_status(startup, self.args, self.cfg.get("_df2_quant") or "Q4")
+                    if "--draft-model" in self.args and "DFlash2" not in self.native_drafter:
+                        print(f"[wizza] WARN: DFlash2 was requested but the worker reported {self.native_drafter}. Check {self.log_path}", flush=True)
                     parts = line.split()
                     if len(parts) >= 2 and parts[1].isdigit():
                         self.max_context = int(parts[1])
@@ -909,6 +929,11 @@ class WizzaEngineBridge:
         re.I,
     )
 
+    def telemetry_overlay(self):
+        label = self.native_drafter if self.loaded else "Offline"
+        return {"drafter": label, "draft_reason": self.cfg.get("draft_reason", ""),
+                "dflash2_loaded": "DFlash2" in label, "mtp_loaded": "MTP" in label}
+
     def bind_code_rows(self, tokenizer):
         if "--draft-model" in self.args and "--mtp-draft-vocab" in self.args:
             path = self.args[self.args.index("--mtp-draft-vocab") + 1]
@@ -996,8 +1021,8 @@ class WizzaEngineBridge:
                 keys_str = self._format_sampling_keys(samp)
                 meter = meter or PhaseMeter(thinking_on, -1)
                 keys_str += draft_keys(self, prompt_tail_text, thinking_on, meter.end_id, chosen_draft)
-                if self.cfg.get("drafting") == "none":
-                    draft_lbl = "Native target only"
+                if not self.auto_lang_drafter or not chosen_draft:
+                    draft_lbl = self.native_drafter
                 if thinking_on and thinking_limit and self.hold_supported and meter.end_id >= 0:
                     # The native verifier bounds its commit at the hold, even within a draft window.
                     # Reaching </think> normally cancels the hold without another prefill.

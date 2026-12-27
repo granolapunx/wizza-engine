@@ -1285,12 +1285,13 @@
     const detail = direct ? "Direct generation · no draft model" : offered === 0 ? (hc.requests_total === 0 ? "No completed requests" : "No drafts offered")
       : validPct(rate) ? scope : "Unavailable";
     $("xrDraftPct").textContent = $("hudDraftText").textContent = direct ? "Off · Direct" : native && !counts ? "Waiting" : percent(rate);
-    $("xrDraftScope").textContent = detail;
+    const source = hc.dflash2_loaded != null ? hc.drafter : "";
+    $("xrDraftScope").textContent = source ? source + " · " + detail : detail;
     $("xrDraftCounts").hidden = !counts;
     $("xrDraftAcc").textContent = counts ? accepted : "";
     $("xrDraftOff").textContent = counts ? offered : "";
-    $("hudDraftText").parentElement.title = counts
-      ? scope + " · " + accepted + " of " + offered + " drafts accepted" : detail;
+    $("hudDraftText").parentElement.title = [source, counts
+      ? scope + " · " + accepted + " of " + offered + " drafts accepted" : detail, hc.draft_reason].filter(Boolean).join(" · ");
     updateSegmentedBar("barDraft", rate);
   }
 
@@ -1733,7 +1734,7 @@
     }
     const lines = [
       `# ${sess.title}`,
-      `> Exported from **Wizza Engine v2.5.16 (HyperCore)** • Model: \`${state.settings.model}\` • Endpoint: \`${normalizeBaseUrl(state.settings.baseUrl)}\``,
+      `> Exported from **Wizza Engine v2.5.17 (HyperCore)** • Model: \`${state.settings.model}\` • Endpoint: \`${normalizeBaseUrl(state.settings.baseUrl)}\``,
       "",
     ];
     sess.messages.forEach((m) => {

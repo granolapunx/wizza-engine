@@ -1,5 +1,5 @@
 """
-WIZZA ENGINE v2.5.16 — UNIFIED MODEL AUTO-ROUTER & ZERO-CONFIG AUTO-PACKER
+WIZZA ENGINE v2.5.17 — UNIFIED MODEL AUTO-ROUTER & ZERO-CONFIG AUTO-PACKER
 =======================================================================
 Drop ANY `.gguf` model into `models/` (or pass any external path via
 `WIZZA.cmd run <path>` / `WIZZA.cmd <path>` / `wizza_server.py --model <path>`).
@@ -449,6 +449,53 @@ def verified_worker(root, source, is_flash, *, allbits):
     return side.relative_to(root).as_posix()
 
 
+def refresh_qwen4_recipe(cfg, config_path, root):
+    """Recheck saved launcher recipes on upgrade, leaving custom configs alone."""
+    path = Path(config_path).resolve()
+    cached = path.parent == (root / "cache/launcher").resolve()
+    preset = (path.parent == (root / "config").resolve() and
+              path.stem in {"wizza-qwen4-" + m for m in ("focus", "turbo", "hyper", "lossless")})
+    if not (cached or preset) or cfg.get("arch") != "qwen4exp_q4_lite":
+        return cfg
+    args = list(cfg.get("args", ()))
+    if "--native" not in args or "--pack" not in args or cfg.get("drafting") == "none" and not cached:
+        return cfg
+    from wizza_autotune import _get_arg, _set_arg
+    if "--draft-model" in args:
+        # Explicit external drafts must retain their own vocabulary and tap plan.
+        expected = root / "models" / "_shared" / q4.FAMILY / q4.SHARED["dflash2_path"]
+        if (root / _get_arg(args, "--draft-model")).resolve() != expected.resolve():
+            return cfg
+    elif not cached or not cfg.get("_auto_ada"):
+        return cfg
+    tokenizer = root / _get_arg(args, "--pack") / "tokenizer"
+    if not tokenizer.is_dir():
+        return cfg  # The legacy curated pack may still need first-use conversion.
+    assets = q4.shared_assets(root, bootstrap=True)
+    draft, vocab, why = q4.resolve_draft(root, tokenizer, assets)
+    cfg = dict(cfg, args=args, env=dict(cfg.get("env", {})), draft_reason=why)
+    if draft and "--draft-model" not in args:
+        # Rehydrate only launcher's own MTP fallback. Do not persist CLI overrides.
+        for key in ("--mtp", "--mtp-q4", "--spec-min-p"):
+            _set_arg(args, key, None)
+        for key, value in (("--draft", "dflash2"), ("--draft-model", _rel_str(draft, root)),
+                           ("--mtp-draft-vocab", _rel_str(vocab, root)), ("--draft-tap", "block-input"),
+                           ("--draft-fallback", "none"), ("--spec", "8"), ("--draft-cap", "8"),
+                           ("--draft-conf", "0.32")):
+            _set_arg(args, key, value)
+        cfg["env"]["WIZZA_DRAFT_AUTO_LANG"] = "0"
+        cfg["drafting"] = "dflash2"
+    elif not draft and "--draft-model" in args:
+        for key in ("--draft", "--draft-model", "--draft-tap", "--draft-fallback",
+                    "--draft-conf", "--draft-cap", "--draft-mtp-spec", "--draft-mtp-min-p",
+                    "--mtp-draft-vocab", "--spec-min-p"):
+            _set_arg(args, key, None)
+        cfg["env"]["WIZZA_DRAFT_AUTO_LANG"] = "0"
+        cfg["drafting"] = "mtp" if "--mtp" in args else "none"
+        _set_arg(args, "--spec", "4" if "--mtp" in args else "2")
+    return cfg
+
+
 def build_auto_config(
     target: str | Path,
     wizza_root: Path,
@@ -625,7 +672,7 @@ def build_auto_config(
                 flash_cfg.update(model_name="wizza/" + chosen.key,
                                  aliases=[chosen.key, chosen.title, "gpt-4o", "claude-3-7-sonnet-latest"],
                                  log=f"logs/wizza-{chosen.key}.log",
-                                 engine_brand="WIZZA ENGINE v2.5.16 — QWEN3.8 FLASH NEXT")
+                                 engine_brand="WIZZA ENGINE v2.5.17 — QWEN3.8 FLASH NEXT")
             flash_cfg["_auto_ada"] = True
             return flash_cfg, flash_template, "Flash Next DFlash2 Q4 (verified)" + pack_note
         except q4.Unsupported as exc:
@@ -644,15 +691,8 @@ def build_auto_config(
 
         shared = q4.shared_assets(wizza_root, bootstrap=True)
         exp_prof = chosen.expert_profile or shared["expert_profile"]
-        df2_path = shared["dflash2_path"]
-        dv_path = shared["draft_vocab"]
-        tokenizer = chosen.pack_dir / "tokenizer" / "tokenizer.json"
-        token_info = json.loads(tokenizer.read_bytes())
-        if (token_info.get("vocab_size") != 248320 or token_info.get("pre") != "qwen4"
-                or (df2_path and not q4.compatible_vocab(tokenizer.parent))):
-            df2_path = dv_path = None
-        if not dv_path:
-            df2_path = None
+        df2_path, dv_path, draft_reason = q4.resolve_draft(
+            wizza_root, chosen.pack_dir / "tokenizer", shared)
         if chosen.mtp_path is None and (not df2_path or mode in ("hyper","turbo")):
             chosen.mtp_path = q4.prepare_mtp(chosen.primary_gguf, chosen.pack_dir)
 
@@ -771,7 +811,7 @@ def build_auto_config(
                        WIZZA_TOPP_ENERGY="0", WIZZA_TOPP_COALESCE="0")
         tok_dir = chosen.pack_dir / "tokenizer"
         cfg = {
-            "engine_brand": f"WIZZA ENGINE v2.5.16 — HYPERCORE ({chosen.title})" + (" DFLASH2" if has_df2 else ""),
+            "engine_brand": f"WIZZA ENGINE v2.5.17 — HYPERCORE ({chosen.title})" + (" DFLASH2" if has_df2 else ""),
             "exe": exe_rel,
             "auto_tune": True,
             "lib_dirs": ["bin"],
@@ -783,6 +823,8 @@ def build_auto_config(
             "gpu": 0,
             "backend": "cuda",
             "arch": "qwen4exp_q4_lite",
+            "qwen4_preset": mode,
+            "draft_reason": draft_reason,
             "drafting": "dflash2" if has_df2 else ("mtp" if has_mtp else "none"),
             "max_context": 262144,
             "engine_ready_s": 300,
@@ -902,7 +944,7 @@ def build_auto_config(
     u_args.append("--no-ui")
 
     cfg = {
-        "engine_brand": f"WIZZA ENGINE v2.5.16 — UNIVERSAL ({chosen.title})",
+        "engine_brand": f"WIZZA ENGINE v2.5.17 — UNIVERSAL ({chosen.title})",
         "engine_kind": "llamacpp",
         "family": chosen.arch,
         "drafter_label": drafter_lbl,

@@ -1,5 +1,5 @@
 {
-  "engine_brand": "WIZZA ENGINE v2.5.16 — HYPERCORE FOCUS (EXACT INDEXED DFLASH2)",
+  "engine_brand": "WIZZA ENGINE v2.5.17 — HYPERCORE FOCUS (EXACT INDEXED DFLASH2)",
   "exe": "bin/wizza-engine.exe",
   "auto_tune": true,
   "lib_dirs": [

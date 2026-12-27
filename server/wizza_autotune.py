@@ -600,6 +600,8 @@ def _set_arg(args: list[str], flag: str, value: str | None) -> None:
 
 
 def _infer_preset_kind(cfg: dict[str, Any], cfg_path: Path | None) -> str:
+    if cfg.get("qwen4_preset") in ("focus", "hyper", "turbo", "lossless"):
+        return cfg["qwen4_preset"]
     stem = (cfg_path.stem.lower() if cfg_path else "")
     if "focus" in stem:
         return "focus"
@@ -2366,6 +2368,7 @@ def target_only(cfg, report):
     _set_arg(cfg["args"], "--spec", "2")
     _set_arg(cfg["args"], "--suffix-draft", "0")
     cfg["drafting"] = "none"
+    cfg["drafter_label"] = "Native target only"
     cfg["engine_brand"] = cfg.get("engine_brand", "Wizza").replace(" DFLASH2", "")
     cfg["env"].update(WIZZA_DRAFT_AUTO_LANG="0", WIZZA_CHRONO_SUFFIX="0")
     report.drafter_label = "Native target only"
@@ -2497,6 +2500,8 @@ def auto_tune_config(
     changes: list[str] = []
     warnings: list[str] = []
 
+    if cfg.get("draft_reason"):
+        warnings.append("Qwen4 DFlash2 unavailable: " + cfg["draft_reason"])
     cfg.pop("_auto_remote", None)
     cfg.pop("_require_p2p", None)
     visible = env.get("CUDA_VISIBLE_DEVICES", os.getenv("CUDA_VISIBLE_DEVICES"))
@@ -2544,7 +2549,8 @@ def auto_tune_config(
             max_context=int(_get_arg(args, "--max-context", "262144") or 262144),
             prefill_chunk=_get_arg(args, "--prefill", "auto:16384") or "auto:16384",
             prefill_ring=env.get("WIZZA_PREFILL_RING", "auto"),
-            drafter_label="Hybrid MTP+DFlash2" if env.get("WIZZA_DRAFT_AUTO_LANG") == "1" else "DFlash2 Q4",
+            drafter_label=(("Hybrid MTP+DFlash2" if "--mtp" in args else "DFlash2")
+                           if "--draft-model" in args else ("Native MTP" if "--mtp" in args else "Native target only")),
             gdn_tc_label=f"NP={env.get('WIZZA_GDN_TC_NP', '3')}" if env.get("WIZZA_GDN_TC") == "1" else "off",
             ple_io=_get_arg(args, "--ple-io", "mmap") or "mmap",
             conv_cache_mib=int(_get_arg(args, "--conversation-cache-mib", "6144") or 6144),
@@ -2851,7 +2857,7 @@ def auto_tune_config(
         env.pop("WIZZA_DRAFT_AUTO_LANG", None)
         env.pop("WIZZA_VERIFY_DEVICE_HITS", None)
         changes.append(
-            f"VRAM {v_gib:.1f} GiB -> Compact tier: KV {kv_mode} ({max_ctx//1024}K), DFlash2 only, prefill auto:8192"
+            f"VRAM {v_gib:.1f} GiB -> Compact tier: KV {kv_mode} ({max_ctx//1024}K), prefill auto:8192"
         )
     elif v_gib < 14.5:
         # 10-14 GB GPU (RTX 2080 Ti 11GB, 3060 12GB, 3080 10/12GB, 4070, 4070 SUPER, 4070 Ti, 5070 12GB)
@@ -3064,12 +3070,34 @@ def auto_tune_config(
         conv_mib = 0
         min_free_mib = 2048
         _set_arg(args, "--ple-io", ple_io)
-        _set_arg(args, "--ram-keep-gib", "4")
+        # One resident CPU arena backs GPU cache misses. Its default 4 GiB
+        # headroom is expensive when the bank is larger than physical RAM.
+        # Keep the conservative reserve under memory pressure or with overrides.
+        keep = 4.0
+        if (not is_flashnext and not peers and "--draft-model" in original_args
+                and "--expert-profile" in args and "--native" in args
+                and primary.cc >= 75 and primary.vram_total_gib < 10.5
+                and 14 <= hw.ram_total_gib < 21
+                and hw.ram_total_gib * .60 <= hw.ram_avail_gib <= hw.ram_total_gib
+                and not any(key in os.environ or key in env for key in
+                            ("WIZZA_RESIDENT_HEADROOM_GIB", "WIZZA_RAM_KEEP_GIB"))
+                and not set(original_args).intersection(("--ram-keep-gib", "--resident-budget-gib", "--ram-experts-gb"))):
+            # Leave at least 2.75 GiB after placement. The worker measures
+            # available memory again after trunk/KV allocation, before pinning.
+            keep = round(max(2.75, min(4., (hw.ram_total_gib - hw.ram_avail_gib) * .625)), 2)
+            env["WIZZA_RESIDENT_HEADROOM_GIB"] = str(keep)
+            changes.append(f"Exact Qwen4 expert cache: reserve {keep:g} GiB of available RAM")
+            if sys.platform.startswith("linux") and "WIZZA_IO_PF_SCHED" not in os.environ:
+                # Limit only speculative disk reads, never routed experts. Native
+                # scheduling adapts the budget to measured bandwidth and useful hits.
+                env.setdefault("WIZZA_IO_PF_SCHED", "1")
+        if "--ram-keep-gib" not in original_args:
+            _set_arg(args, "--ram-keep-gib", f"{keep:g}")
         _set_arg(args, "--resident-experts", "")
         _set_arg(args, "--conversation-cache-mib", str(conv_mib))
         _set_arg(args, "--conversation-cache-min-free-mib", str(min_free_mib))
         warnings.append(
-            f"Low system RAM ({r_gib:.1f} GiB): switched to --resident-experts + --ple-io direct to prevent OS paging"
+            f"Low system RAM ({r_gib:.1f} GiB): using resident experts + direct PLE I/O. Cold experts may require disk reads."
         )
         changes.append("RAM <=20 GiB -> Low-RAM resident mode + direct PLE I/O + conv-cache off")
     elif r_gib < 39.0:
@@ -3185,6 +3213,9 @@ def auto_tune_config(
     if is_flashnext and _get_arg(args, "--draft") == "dflash2":
         drafter_label = ("Flash Next DFlash2 Q4 · spec " + str(_get_arg(args, "--spec", "auto"))
                          + (" · lookup" if "--lookup-chain" in args else ""))
+    if not is_flashnext:
+        cfg["drafter_label"] = drafter_label
+        cfg["drafting"] = ("dflash2" if not no_df2 else "mtp" if "--mtp" in args else "none")
     gdn_tc_label = (
         f"GDN-TC NP={env.get('WIZZA_GDN_TC_NP', '3')}"
         if env.get("WIZZA_GDN_TC") == "1"
@@ -3260,7 +3291,7 @@ def _cli_main(argv: list[str] | None = None) -> int:
     import json
 
     root = Path(__file__).resolve().parents[1]
-    ap = argparse.ArgumentParser(description="Wizza Engine v2.5.16 — Smart Auto-Hardware Tuner Diagnostic")
+    ap = argparse.ArgumentParser(description="Wizza Engine v2.5.17 — Smart Auto-Hardware Tuner Diagnostic")
     ap.add_argument("--config", default=str(root / "config" / "wizza-qwen4-turbo.json"))
     ap.add_argument("--json", action="store_true", help="Print structured JSON report")
     ap.add_argument("--summary", action="store_true", help="Print compact 2-line hardware summary for CMD menu")

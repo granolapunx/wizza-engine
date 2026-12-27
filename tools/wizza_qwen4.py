@@ -258,11 +258,51 @@ def _digest(path):
     return h.hexdigest()
 
 
+VOCAB_SHA256 = '4ba64f0332abcfb0b600b7df1537d1e836e68009d5fb7cdb77339738dc6365c4'
+
+
 def compatible_vocab(tokenizer):
-    # Both supported AtomicChat packs have this exact token -> ID mapping.
-    # A different tokenizer of the same size must not inherit the draft head.
+    """Require the exact token -> id map, independent of JSON layout and platform."""
     vocab = tokenizer / 'vocab.json'
-    return vocab.is_file() and _digest(vocab) == '4ba64f0332abcfb0b600b7df1537d1e836e68009d5fb7cdb77339738dc6365c4'
+    if not vocab.is_file():
+        return False
+    if _digest(vocab) == VOCAB_SHA256:
+        return True
+    # JSON indentation, key order, escaping and line endings may differ on old packs.
+    # Reproduce the GGUF export in ID order. Never approve by token count alone.
+    try:
+        pairs = json.loads(vocab.read_bytes(), object_pairs_hook=list)
+        if not isinstance(pairs, list) or len(pairs) != 248320:
+            return False
+        ordered = sorted(pairs, key=lambda item: item[1])
+        if any(type(i) is not int or i != pos or not isinstance(tok, str)
+               for pos, (tok, i) in enumerate(ordered)):
+            return False
+        canonical = json.dumps(dict(ordered), ensure_ascii=False).encode('utf8')
+        return hashlib.sha256(canonical).hexdigest() == VOCAB_SHA256
+    except (ValueError, IndexError, TypeError, KeyError, OSError):
+        return False
+
+
+def resolve_draft(root, tokenizer, shared):
+    """One eligibility decision for all RTX tiers. Return both files or neither."""
+    def reject(reason):
+        return None, None, reason
+    import wizza_builtin as builtin
+    draft, vocab = shared['dflash2_path'], shared['draft_vocab']
+    if not draft or not vocab:
+        missing = 'dflash2-q4.pack' if not draft else 'draft_vocab.bin'
+        hint = 'missing' if not (root / builtin.BUNDLE).is_file() else 'check'
+        return reject(f'{missing} missing or invalid ({hint} {builtin.BUNDLE.as_posix()})')
+    try:
+        info = json.loads((tokenizer / 'tokenizer.json').read_bytes())
+        if info.get('vocab_size') != 248320 or info.get('pre') != 'qwen4':
+            return reject('incompatible tokenizer metadata (expected qwen4, 248320)')
+        if not compatible_vocab(tokenizer):
+            return reject('token IDs differ from the Qwen4 draft or vocab.json is missing')
+    except (OSError, ValueError, AttributeError) as exc:
+        return reject(f'cannot validate tokenizer: {exc}')
+    return draft, vocab, ''
 
 
 def shared_assets(root, *, bootstrap=False):

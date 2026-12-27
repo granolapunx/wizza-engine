@@ -1,5 +1,5 @@
 """
-WIZZA ENGINE v2.5.16 — STANDALONE HYPERCORE GATEWAY & STUDIO SERVER
+WIZZA ENGINE v2.5.17 — STANDALONE HYPERCORE GATEWAY & STUDIO SERVER
 ================================================================
 100% Pure Wizza Python Server (stdlib + regex + jinja2).
 Zero dependency on external control packages or AppData runtimes.
@@ -44,7 +44,7 @@ import wizza_vision
 from wizza_autotune import AutoTuneReport, auto_tune_config
 from wizza_console import console_plan, dense_label, draft_label, option, placement
 from wizza_engine import EngineError, WizzaEngineBridge, WizzaLlamaCppBridge, WizzaLogParser, WizzaNvml, WizzaWinSys
-from wizza_router import build_auto_config
+from wizza_router import build_auto_config, refresh_qwen4_recipe
 from wizza_phases import PhaseMeter, language
 from wizza_tokenizer import StreamUtf8Decoder, WizzaTokenizer, parse_qwen4_tool_calls
 
@@ -456,7 +456,7 @@ def _print_wizza_banner(cfg_path: Path, cfg: dict[str, Any], host: str, port: in
             else "100% Lossless Exact Router (Zero Bias · Zero Pruning)"
         )
     else:
-        drafter_desc = "HyperMTP Native IQ4_NL"
+        drafter_desc = "Native MTP" if "--mtp" in args else "Native target only"
         route_desc = (
             f"Rank-Protected PRIOR={prior} (top-{min_rank} exact) + DeviceHits"
             if float(prior or 0) > 0
@@ -466,7 +466,7 @@ def _print_wizza_banner(cfg_path: Path, cfg: dict[str, Any], host: str, port: in
         drafter_desc = cfg["drafter_label"]
     preset_tag = "MUSE GLIMMER" if is_muse else cfg_path.stem.upper()
     backend = dense_label(cfg).upper() if is_muse else ("GGUF" if is_universal else "HYPERCORE")
-    sub = f"  [ WIZZA ENGINE v2.5.16 // {backend} // NVIDIA CUDA ]"
+    sub = f"  [ WIZZA ENGINE v2.5.17 // {backend} // NVIDIA CUDA ]"
     model = cfg.get("model_name") or cfg.get("family") or "Local model"
     fields = [
         ("Preset", preset_tag),
@@ -976,6 +976,9 @@ def _active_tune(rt):
     if rt.autotune is None:
         return None
     data = rt.autotune.to_dict()
+    if hasattr(rt.engine, "native_drafter"):
+        data["plan"]["drafter"] = rt.engine.native_drafter
+        data["plan"]["draft_reason"] = rt.engine.cfg.get("draft_reason", "")
     policy = getattr(rt.engine, "_muse_policy", None)
     if policy:
         cfg = rt.engine.cfg
@@ -1841,7 +1844,7 @@ class WizzaHTTPHandler(BaseHTTPRequestHandler):
             disp_host = "127.0.0.1" if rt.host in ("0.0.0.0", "::", "") else rt.host
             self._send_json(200, {
                 "status": "online" if rt.engine.loaded else "loading",
-                "engine": str(rt.cfg.get("engine_brand") or "WIZZA ENGINE v2.5.16 — HYPERCORE"),
+                "engine": str(rt.cfg.get("engine_brand") or "WIZZA ENGINE v2.5.17 — HYPERCORE"),
                 "model": rt.model,
                 "aliases": list(rt.aliases),
                 "max_context": rt.engine.max_context,
@@ -2595,7 +2598,7 @@ def _print_online(rt, cfg, tune_report, disp_host, port, use_color):
     else:
         print(
             f"[wizza] ENGINE  Context {rt.engine.max_context:,} tok ({kv_label} KV)  |  "
-            f"Mode {str(cfg.get('drafter_label') or ('Hybrid Auto (MTP + DFlash2 Q4)' if rt.engine.auto_lang_drafter else 'DFlash2 Q4'))}",
+            f"Mode {eng_now.get('drafter') or cfg.get('drafter_label') or tune_report.drafter_label}",
             flush=True,
         )
     print(
@@ -2662,7 +2665,7 @@ def apply_context_cap(cfg, report, cap):
 
 def main(argv: list[str] | None = None) -> int:
     use_color = _install_wizza_console()
-    ap = argparse.ArgumentParser(description="Wizza Engine v2.5.16 — Standalone HyperCore Gateway")
+    ap = argparse.ArgumentParser(description="Wizza Engine v2.5.17 — Standalone HyperCore Gateway")
     ap.add_argument("--config", default=str(WIZZA_ROOT / "config" / "wizza-qwen4-hyper.json"))
     ap.add_argument("--model", default=None, help="Auto-route any model name, folder in models/, or .gguf path")
     ap.add_argument("--mode", default="focus", choices=["focus", "hyper", "turbo", "lossless"], help="HyperCore tuning mode when auto-routing qwen4exp")
@@ -2685,6 +2688,8 @@ def main(argv: list[str] | None = None) -> int:
             raw_cfg, cfg_path, route_msg = build_auto_config("flashnext", WIZZA_ROOT)
         else:
             raw_cfg = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
+    if not args.no_draft:
+        raw_cfg = refresh_qwen4_recipe(raw_cfg, cfg_path, WIZZA_ROOT)
     if args.context_cap and raw_cfg.get("family") in ("nemochonk", "muse-glimmer"):
         # Include the chosen window in the KV and layer placement budget.
         raw_cfg["desktop_context"] = args.context_cap
@@ -2768,6 +2773,10 @@ def main(argv: list[str] | None = None) -> int:
         rt = _WizzaServerRuntime(cfg, cfg_path, host, port, autotune=tune_report)
         try:
             rt.engine.start(ready_timeout_s=float(cfg.get("engine_ready_s") or 300.0))
+            if hasattr(rt.engine, "native_drafter"):
+                tune_report.drafter_label = rt.engine.native_drafter
+                if "DFlash2" not in rt.engine.native_drafter:
+                    tune_report.adaptive_draft = False
             if rt.engine_kind == "nemo_native" and hasattr(rt.engine, "tuning"):
                 tune_report.drafter_label = rt.engine.cfg["drafter_label"]
                 tune_report.adaptive_draft = bool(rt.engine.decoder.draft)
