@@ -243,6 +243,17 @@ class WorkerTest(unittest.TestCase):
                     dict(self.base,exe='bin/user-worker')):
             self.assertIs(self.select(cfg).config,cfg)
 
+    def test_worker_cache_clock_skew(self):
+        with patch.object(w, '_compare', return_value=self.tests) as run:
+            self.assertEqual(self.select().config, self.alt)
+            stamp = self.path.stat().st_mtime
+            with patch.object(w.time, 'time', return_value=stamp - 2):
+                self.assertEqual(self.select().config, self.alt)
+            self.assertEqual(run.call_count, 1)
+            with patch.object(w.time, 'time', return_value=stamp - 60):
+                self.assertEqual(self.select().config, self.alt)
+            self.assertEqual(run.call_count, 2)
+
     def test_flash_direct_io_with_room_and_cache_expiry(self):
         self.base['exe']='bin/wizza-flashnext'
         self.alt['exe']='bin/wizza-flashnext-allbits'

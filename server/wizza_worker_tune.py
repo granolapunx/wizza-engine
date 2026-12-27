@@ -481,8 +481,10 @@ def select(cfg, raw, report, root, emit):
         pair = _profiles(_lineup(pair, raw, report), raw, report, root, available)
         path = _path(pair, report, root, length)
         record = None
-        age = time.time()-path.stat().st_mtime if path.is_file() else -1
-        if 0 <= age < 7*86400:
+        # WSL reads host timestamps on mounted Windows drives. Small clock
+        # differences must not invalidate a new decision or its retry cooldown.
+        age = time.time() - path.stat().st_mtime if path.is_file() else None
+        if age is not None and -5 <= age < 7*86400:
             if path.stat().st_size > 32768:
                 raise ValueError('invalid worker cache size')
             record = json.loads(path.read_bytes())
