@@ -40,13 +40,32 @@ jobs:
           echo /usr/local/cuda-12.9/bin >> "$GITHUB_PATH"
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
         if: runner.os == 'Windows'
-      - uses: Jimver/cuda-toolkit@6008063726ffe3309d1b22e413d9e88fed91a2f2 # v0.2.29
+      - name: Install pinned Windows CUDA 12.9.1 components
         if: runner.os == 'Windows'
-        with:
-          cuda: '12.9.1'
-          method: network
-          sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev", "cccl"]'
-          log-file-suffix: ${{ matrix.target }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'cuda'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          # NVIDIA redistrib_12.9.1.json, windows-x86_64. No driver or GUI installer.
+          $packages = @{
+            "cuda_nvcc/windows-x86_64/cuda_nvcc-windows-x86_64-12.9.86-archive.zip" = "227b109663b5e57d2718bcabb24a4ba0d9d4e52d958e327dc476f7c28691be85"
+            "cuda_cudart/windows-x86_64/cuda_cudart-windows-x86_64-12.9.79-archive.zip" = "179e9c43b0735ffe67207b3da556eb5a0c50f3047961882b7657d3b822d34ef8"
+            "cuda_cccl/windows-x86_64/cuda_cccl-windows-x86_64-12.9.27-archive.zip" = "17aaa7c6b8f94a417d8f3261780b7e34b9cbdfab7513bce86768623b06aa28b5"
+            "libcublas/windows-x86_64/libcublas-windows-x86_64-12.9.1.4-archive.zip" = "d534d98b0b453a98914dbf3adf47d7e84b55037abf02f87466439e1dcef581ed"
+          }
+          foreach ($entry in $packages.GetEnumerator()) {
+            $zip = Join-Path $env:RUNNER_TEMP (Split-Path $entry.Key -Leaf)
+            curl.exe -fsSL --retry 4 --output $zip "https://developer.download.nvidia.com/compute/cuda/redist/$($entry.Key)"
+            if ($LASTEXITCODE -ne 0 -or (Get-FileHash $zip).Hash -ne $entry.Value) {
+              throw "Invalid CUDA archive $($entry.Key)"
+            }
+            tar.exe -xf $zip --strip-components 1 -C $root
+            if ($LASTEXITCODE -ne 0) { throw "Cannot extract $zip" }
+          }
+          "CUDA_PATH=$root" >> $env:GITHUB_ENV
+          "CUDAToolkit_ROOT=$root" >> $env:GITHUB_ENV
+          "$root\bin" >> $env:GITHUB_PATH
       - name: Build CPU vision encoder from pinned source
         if: matrix.target == 'vision'
         run: |
