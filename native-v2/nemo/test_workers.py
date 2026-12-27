@@ -62,6 +62,7 @@ class Workers(unittest.TestCase):
         d.confidence=d.adaptive=False
         d.draft=True
         d.window=3
+        d._spare=None  # Simulated lib has no optional cache counters.
         d.workers=d.p=None
         d.worker_count=n
         try:

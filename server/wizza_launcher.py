@@ -20,7 +20,7 @@ SERVER_DIR = Path(__file__).resolve().parent
 if str(SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(SERVER_DIR))
 
-from wizza_autotune import auto_tune_config, format_autotune_lines, probe_hardware
+from wizza_autotune import _has_native_nemo, auto_tune_config, format_autotune_lines, probe_hardware
 import wizza_nemo as nemo
 from wizza_engine import WizzaWinSys
 from wizza_menu import Console, host_specs, performance, telemetry
@@ -702,7 +702,7 @@ def _interactive(color: bool, ansi_ok: bool = False) -> int:
         can_cuda = (status == "offline" and model and model.arch == "nemochonk" and gpu
                     and len(hw.gpus) == 1 and gpu.cc in nemo.CUDA_SM and (WIZZA_ROOT / nemo.CUDA_EXE).is_file())
         can_native = (status == "offline" and model and model.arch == "nemochonk" and gpu
-                      and len(hw.gpus) == 1 and gpu.cc >= 75 and (WIZZA_ROOT / "bin/nemo-native-v2/nemo.dll").is_file())
+                      and len(hw.gpus) == 1 and gpu.cc >= 75 and _has_native_nemo(WIZZA_ROOT))
         if can_native:
             rows.insert(1, ("v", "Start Nemo Native HyperCore v2", "AutoTune"))
         elif can_cuda:

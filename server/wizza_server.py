@@ -2764,6 +2764,10 @@ def main(argv: list[str] | None = None) -> int:
         if muse_policy:
             cfg = dict(muse_policy.plans[muse_policy.active])
     _print_wizza_banner(cfg_path, cfg, host, port, use_color)
+    if cfg.get("engine_kind") == "nemo_native":
+        route_msg = f"NemoChonk -> Native HyperCore v2 ({cfg['exe']})"
+    if route_msg and sys.platform.startswith("linux"):
+        route_msg = route_msg.replace("wizza-gguf.exe", "wizza-gguf").replace("wizza-engine.exe", "wizza-engine")
     if route_msg and cfg.get("family") != "muse-glimmer":
         print(f"[wizza] ROUTER    {route_msg}", flush=True)
     for line in console_plan(cfg, tune_report):

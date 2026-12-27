@@ -1,4 +1,6 @@
-# Wizza Engine v2.5.17 · Qwen4
+# Wizza Engine v2.5.17 · Qwen4 and Linux CUDA
+
+- [Build all four Linux backends from source](linux-source.md) with `bash build-linux.sh`. Add `--verify` for on-device pair tests. The runtime checks the built-in DFlash2 data and lets AutoTune select a compatible mode.
 
 - Windows and Linux now recheck Qwen4 draft compatibility and recover generated launcher recipes that previously selected MTP. Reordered or reformatted vocabulary files work only when every token ID matches.
 - The console and telemetry report the worker's startup messages. Missing helpers and incompatible tokenizers have explicit fallback reasons.

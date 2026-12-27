@@ -1,6 +1,6 @@
 # NemoChonk Nano on Native HyperCore v2
 
-This directory implements the 40-block NemoChonk Nano 95B-A7B decoder for Windows x64. The server loads `bin/nemo-native-v2/nemo.dll` in its own process. The standalone path does not spawn a GGUF worker or link to llama.cpp or GGML. Native v2 supplies the MoE reduction and quant format definitions. The model graph, HC3 state, recurrent kernels, indexer, routing, attention, KV and expert cache are specific to Nano. The Qwen and Flash executables are unchanged.
+This directory implements the 40-block NemoChonk Nano 95B-A7B decoder for Windows and Linux x64. The server loads `bin/nemo-native-v2/nemo.dll` on Windows or `bin/nemo-native-v2/nemo.so` on Linux in its own process. The standalone path does not spawn a GGUF worker or link to llama.cpp or GGML. Native v2 supplies the MoE reduction and quant format definitions. The model graph, HC3 state, recurrent kernels, indexer, routing, attention, KV and expert cache are specific to Nano. The Qwen and Flash executables are unchanged.
 
 ## Run from the Wizza directory
 
@@ -47,7 +47,7 @@ The telemetry panel shows prompt positions processed plus output tokens for the 
 
 Auto Pack validates shard ranges and the 56 projection offsets in `experts.ncidx`. Small dense weights come from the existing aligned pool. The model file stays unchanged. One stream fetches cache misses from pinned host memory while another computes attention and shared layers. The cache is sized from actual free VRAM and exact per-expert tensor strides. KV storage is FP16. Model weights are not requantized. Fast quantized dot products use dynamically quantized activations. Other projection formats use the generated dequantization kernels. Results need not be bit-identical to the former backend.
 
-One visible GPU, CUDA SM 75 or newer, enough host RAM for the pinned experts and enough VRAM for the minimum working set are required. For the IQ2_XXS checkpoint the expert weights alone are about 22 GiB. Larger quantizations can need much more. A compatible GPU alone cannot guarantee a model fits. The graph expects the shapes in `layout.json`, FP16 HC mixing and supported floating point norms. The draft must match the tokenizer and TensorFold layout. The 30 projection types are defined in `server/wizza_nemo.py`. No multi-GPU sharding or Linux binary here.
+One visible GPU, CUDA SM 75 or newer, enough host RAM for the pinned experts and enough VRAM for the minimum working set are required. For the IQ2_XXS checkpoint the expert weights alone are about 22 GiB. Larger quantizations can need much more. A compatible GPU alone cannot guarantee a model fits. The graph expects the shapes in `layout.json`, FP16 HC mixing and supported floating point norms. The draft must match the tokenizer and TensorFold layout. The 30 projection types are defined in `server/wizza_nemo.py`. This decoder uses one visible GPU. See [Linux source build](../../docs/linux-source.md) for build and test commands.
 
 ## Build and test
 

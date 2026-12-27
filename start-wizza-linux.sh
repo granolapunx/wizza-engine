@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Wizza Engine v2.5.17 · headless Linux API and Studio
+# Wizza Engine v2.5.17 ยท headless Linux API and Studio
 set -euo pipefail
 cd "$(dirname "$0")"
 TARGET="${1:-hyper}"
@@ -30,17 +30,14 @@ if [[ -d bin/wheels ]]; then
     [[ -s bin/$file ]] || { echo "Incomplete Linux runtime. Missing bin/$file" >&2; exit 1; }
   done
 else
-  PY=python3
-  if [[ "$TARGET" == mistral5 || "$TARGET" == nemo ]]; then
-    if [[ ! -x bin/nemo-cuda-v2/wizza-gguf ]]; then
-      CUDA_ARCHS="${CUDA_ARCHS:-native}" bash native-nemo/build-cuda-linux.sh
-    fi
-    export LD_LIBRARY_PATH="$PWD/bin/nemo-cuda-v2${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-  elif [[ ! -x bin/wizza-engine ]]; then
-    CUDA_ARCHS="${CUDA_ARCHS:-native}" bash native-v2/build-dgx-spark.sh
+  PY="${WIZZA_PYTHON:-python3}"
+  if [[ -x .venv/bin/python3 ]]; then PY=.venv/bin/python3; fi
+  if [[ ! -x bin/wizza-engine && ! -e bin/nemo-native-v2/nemo.so && ! -x bin/wizza-gguf ]]; then
+    echo "Build the Linux runtime from source first: bash build-linux.sh" >&2
+    exit 1
   fi
 fi
 if [[ -d bin/nemo-cuda-v2 ]]; then
-  export LD_LIBRARY_PATH="$PWD/bin/nemo-cuda-v2${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$PWD/bin/nemo-cuda-v2"
 fi
 exec "$PY" server/wizza_server.py --model "$TARGET" "$@"

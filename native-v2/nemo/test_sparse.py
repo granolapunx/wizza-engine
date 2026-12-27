@@ -5,7 +5,7 @@ import numpy as np
 import sys
 
 def main():
-    path=Path(sys.argv[1]) if len(sys.argv)>1 else Path('bin/nemo-native-v2/probe.dll')
+    path=Path(sys.argv[1]) if len(sys.argv)>1 else Path('bin/nemo-native-v2') / ('probe.dll' if sys.platform=='win32' else 'probe.so')
     lib=c.CDLL(str(path.resolve()))
     lib.nc_shortlist.argtypes=[c.c_void_p,c.c_void_p,c.c_int]
     rng=np.random.default_rng(42)

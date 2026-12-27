@@ -42,7 +42,7 @@ def check_bank(lib, count, width, rng):
 
 
 def main():
-    path=Path(sys.argv[1]) if len(sys.argv)>1 else Path('bin/nemo-native-v2/probe.dll')
+    path=Path(sys.argv[1]) if len(sys.argv)>1 else Path('bin/nemo-native-v2') / ('probe.dll' if sys.platform=='win32' else 'probe.so')
     lib=c.CDLL(str(path.resolve()))
     lib.nc_cache_probe.argtypes=[c.c_int]*3+[c.c_void_p]*2
     lib.nc_q8_probe.argtypes=[c.c_int]*3

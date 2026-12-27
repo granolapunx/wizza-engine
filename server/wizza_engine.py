@@ -795,10 +795,10 @@ class WizzaEngineBridge:
                     line = self._lines.get(timeout=0.5)
                 except queue.Empty:
                     if self.proc.poll() is not None:
-                        raise EngineError(f"wizza-engine.exe exited during boot (code {self.proc.returncode})")
+                        raise EngineError(f"{Path(self.exe).name} exited during boot (code {self.proc.returncode})")
                     continue
                 if line is None:
-                    raise EngineError(f"wizza-engine.exe closed stdout during boot (code {self.proc.poll()})")
+                    raise EngineError(f"{Path(self.exe).name} closed stdout during boot (code {self.proc.poll()})")
                 if line.startswith("INFO "):
                     for part in line[5:].split():
                         if "=" in part:
@@ -827,7 +827,7 @@ class WizzaEngineBridge:
                     return
                 elif line.startswith("ERR "):
                     raise EngineError(f"Engine boot error: {line[4:]}")
-            raise TimeoutError(f"wizza-engine.exe did not emit READY within {ready_timeout_s:.0f}s")
+            raise TimeoutError(f"{Path(self.exe).name} did not emit READY within {ready_timeout_s:.0f}s")
         finally:
             done_ev.set()
             narr.join(timeout=1.5)
@@ -864,7 +864,7 @@ class WizzaEngineBridge:
     def _send_line(self, text: str) -> None:
         p = self.proc
         if p is None or p.stdin is None or p.poll() is not None:
-            raise EngineError("wizza-engine.exe is not running")
+            raise EngineError(f"{Path(self.exe).name} is not running")
         with self._write_lock:
             p.stdin.write(text + "\n")
             p.stdin.flush()
@@ -1118,11 +1118,11 @@ class WizzaEngineBridge:
                             line = self._lines.get(timeout=0.25)
                         except queue.Empty:
                             if self.proc is None or self.proc.poll() is not None:
-                                raise EngineError("wizza-engine.exe terminated unexpectedly")
+                                raise EngineError(f"{Path(self.exe).name} terminated unexpectedly")
                             continue
 
                         if line is None:
-                            raise EngineError("wizza-engine.exe closed stdout mid-request")
+                            raise EngineError(f"{Path(self.exe).name} closed stdout mid-request")
 
                         if line.startswith("T "):
                             tid = int(line[2:].strip())
@@ -1623,6 +1623,12 @@ class WizzaLlamaCppBridge:
         if extra_paths:
             env["PATH"] = os.pathsep.join(extra_paths) + os.pathsep + env.get("PATH", "")
 
+        if sys.platform.startswith("linux"):
+            # Use the exact .so set installed beside this worker, even after relocation.
+            dirs = [str(self.exe.resolve().parent), *extra_paths]
+            if env.get("LD_LIBRARY_PATH"):
+                dirs.append(env["LD_LIBRARY_PATH"])
+            env["LD_LIBRARY_PATH"] = os.pathsep.join(dirs)
         resolved_args = self._resolve_args()
         if self._active_ctx < self.max_context:
             resolved_args[resolved_args.index("-c") + 1] = str(self._active_ctx)

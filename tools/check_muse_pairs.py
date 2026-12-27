@@ -19,7 +19,10 @@ def check(folder, gpu, dest, packed):
                WIZZA_DENSE_PACK=str(int(bool(packed))), WIZZA_DENSE_V2=str(int(bool(packed))),
                WIZZA_DENSE_TYPE_MASK=rtx.mask(packed))
     env["PATH"] = os.pathsep.join([str(folder), str(folder.parent), env.get("PATH", "")])
-    proc = subprocess.run([str(folder/"wizza-dense-pairs.exe"), str(dest)],
+    binary = "wizza-dense-pairs.exe" if os.name == "nt" else "wizza-dense-pairs"
+    if os.name != "nt":
+        env["LD_LIBRARY_PATH"] = os.pathsep.join([str(folder),env.get("LD_LIBRARY_PATH","")])
+    proc = subprocess.run([str(folder/binary), str(dest)],
                           cwd=dest.parent, env=env, capture_output=True, text=True, errors="replace",
                           timeout=600, creationflags=rtx.NO_WINDOW)
     if proc.returncode:
@@ -46,16 +49,23 @@ def main():
     devices = probe_hardware(ROOT).visible_gpus()
     if not devices:
         raise RuntimeError("No visible GPU")
-    for gpu in devices:
-        if gpu.cc not in rtx.TARGETS or not gpu.uuid:
+    linux = sys.platform.startswith("linux")
+    # The Linux source build targets the first visible device only.
+    for gpu in (devices[:1] if linux else devices):
+        if linux:
+            folder = ROOT / "bin" / f"muse-auto-v2-sm{gpu.cc}"
+        if (gpu.cc < 75 if linux else gpu.cc not in rtx.TARGETS) or not gpu.uuid:
             raise RuntimeError(f"Unsupported GPU #{gpu.index} SM{gpu.cc}")
+        masks = [set(), set(rtx.TYPES)]
+        if not linux:
+            masks.append({2,12,17,21})
         with tempfile.TemporaryDirectory(prefix="wizza-pair-") as d:
             results = [check(folder,gpu,Path(d)/"output.bin",mask)
-                       for mask in (set(),set(rtx.TYPES),{2,12,17,21})]
+                       for mask in masks]
         if any(result != results[0] for result in results):
             raise ValueError(f"GPU #{gpu.index} inconsistent output or dispatch")
         print(json.dumps(dict(gpu=gpu.name, sm=gpu.cc, ordered_pairs=(len(rtx.TYPES)+len(rtx.PLAIN))**2,
-                              columns=[1,32], layouts=["ordinary","packed","mixed"],
+                              columns=[1,32], layouts=["ordinary","packed","mixed"][:len(masks)],
                               cpu_type_ids=results[0][1], sha256=results[0][0])))
 
 

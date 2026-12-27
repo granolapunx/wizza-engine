@@ -8,9 +8,15 @@ if __name__=='__main__':
     d=Path(__file__).resolve().parent
     class Traits(c.Structure):
         _fields_=[('name',c.c_char_p),('block',c.c_longlong),('inter',c.c_longlong),('size',c.c_size_t),('quant',c.c_bool),('dequant',c.c_void_p)]
-    lib=c.CDLL(str(Path('bin/nemo-cuda-v2/ggml-base.dll').resolve()))
+    if os.name=='nt':
+        oracle=Path('bin/nemo-cuda-v2/ggml-base.dll')
+    else:
+        from wizza_autotune import probe_hardware
+        gpu=probe_hardware(Path.cwd()).visible_gpus()[0]
+        oracle=Path(f'bin/muse-auto-v2-sm{gpu.cc}/libggml-base.so')
+    lib=c.CDLL(str(oracle.resolve()))
     lib.ggml_get_type_traits.restype=c.POINTER(Traits)
-    L=c.CDLL(str(Path('bin/nemo-native-v2/probe.dll').resolve()))
+    L=c.CDLL(str((Path('bin/nemo-native-v2') / ('probe.dll' if sys.platform=='win32' else 'probe.so')).resolve()))
     P=c.c_void_p
     L.nc_probe.argtypes=[c.c_int]*3+[P,c.c_int,P,P]
     L.nc_error.restype=c.c_char_p

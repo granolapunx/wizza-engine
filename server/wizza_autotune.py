@@ -1201,7 +1201,8 @@ def _resolve_model_path(raw: str | None, wizza_root: Path) -> Path | None:
 
 
 def _has_native_nemo(root: Path) -> bool:
-    return (root / "bin/nemo-native-v2/nemo.dll").is_file()
+    from wizza_nemo import NATIVE
+    return (root / NATIVE).is_file()
 
 
 def _auto_tune_universal_gguf(
@@ -1309,11 +1310,12 @@ def _auto_tune_universal_gguf(
         label = "DFlash2 · target verification" if draft else "Target only"
         if race:
             label = "Auto · Direct vs DFlash2"
+        from wizza_nemo import NATIVE
         cfg.update(nemo_race=race,
                    nemo_hardware=[primary.name, primary.uuid, primary.cc, primary.vram_total_mib,
                                   primary.vram_free_mib // 2048, primary.pcie_gen, primary.pcie_width,
                                   hw.cpu_brand, hw.logical_cores, round(hw.ram_total_gib)],
-                   engine_kind="nemo_native", exe="bin/nemo-native-v2/nemo.dll",
+                   engine_kind="nemo_native", exe=NATIVE.as_posix(),
                    nemo_target=str(model_path), nemo_draft=draft, max_context=ctx,
                    drafter_label=label, args=["-m", str(model_path), "-c", str(ctx)])
         changes.append("Nemo Native HyperCore v2 · CUDA graphs · FP16 KV · VRAM-sized expert cache")

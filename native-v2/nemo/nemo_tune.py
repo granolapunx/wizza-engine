@@ -20,7 +20,7 @@ def profile_path(cfg, context, draft):
     catalog = []
     pack.target_id(target, catalog=catalog)
     files = [Path(p) for p, _ in catalog]
-    files.extend([draft, root/'bin/nemo-native-v2/nemo.dll', Path(__file__),
+    files.extend([draft, root/pack.NATIVE, Path(__file__),
                   Path(__file__).with_name('nemo_native_decoder.py')])
     def stamp(p):
         st = p.stat()

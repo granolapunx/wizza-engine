@@ -172,7 +172,7 @@ class Decoder:
                 if pinned+(1<<30)>status[2]:
                     raise MemoryError('Not enough physical RAM for pinned Nemo experts')
         self.t,self.v=tokenizer(h,info["metadata"])
-        self.lib=L=c.CDLL(str(root/'bin/nemo-native-v2/nemo.dll'))
+        self.lib=L=c.CDLL(str(root/pack.NATIVE))
         ptr=c.c_void_p
         L.nc_open.restype=ptr
         L.nc_error.restype=c.c_char_p

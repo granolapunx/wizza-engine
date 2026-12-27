@@ -165,6 +165,11 @@ def main():
         package_rtx(work)
         return
     qualification = None
+    if args.universal and args.install and sys.platform.startswith("linux"):
+        subprocess.run(["c++", "-std=c++17", "-O2", "-I"+str(src/"ggml/include"),
+                        str(HERE/"tests/paired_graph.cpp"), "-o", str(folder/"wizza-dense-pairs"),
+                        "-L"+str(folder), "-lggml-cuda", "-lggml-cpu", "-lggml-base",
+                        "-Wl,-rpath,$ORIGIN"], check=True)
     if args.universal and args.install:
         local = subprocess.check_output(["nvidia-smi", "--query-gpu=compute_cap",
                                          "--format=csv,noheader", "-i", str(args.device)], text=True).strip()

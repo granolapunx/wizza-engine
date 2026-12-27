@@ -8,6 +8,7 @@ import subprocess
 import struct
 import tempfile
 
+NATIVE = Path("bin/nemo-native-v2") / ("nemo.dll" if os.name == "nt" else "nemo.so")
 TAPS = (0, 10, 19, 29, 39)
 BUILTIN = Path("bin/nemochonk-dflash2-v1.gguf")
 COMPACT = Path("bin/nemochonk-dflash2-compact-v1.gguf")

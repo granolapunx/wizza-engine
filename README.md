@@ -119,6 +119,12 @@ Fast can use Q8 KV to save GPU memory. Answers may differ.
 <details>
 <summary>Linux installation</summary>
 
+### Linux source build (v2.5.17)
+
+Run `bash build-linux.sh` for Qwen4, Flash Next, Muse Glimmer and NemoChonk. Add `--verify` to run the CUDA checks. See [requirements, built-in drafts and launch commands](docs/linux-source.md).
+
+### Earlier prebuilt releases
+
 The Linux archive is for the Qwen4 and Flash Next server. [Build Desktop on Linux from source](desktop/electron/README.md#linux).
 
 Extract `wizza-engine-v2.5.16-linux-x64.tar.gz` and open its directory. Run `sha256sum -c SHA256SUMS` before starting. Use a current NVIDIA driver, Python 3.12 or 3.14 and the matching `python3-venv`. The package includes CUDA runtime libraries, offline Python wheels and separate Qwen4 and Flash Next DFlash2 helpers. Supply your own model shards. Start the local API and Studio with
