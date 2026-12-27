@@ -1,5 +1,5 @@
 """
-WIZZA ENGINE v2.5.17 — NATIVE PROCESS BRIDGE, NVML TELEMETRY & LOG PARSER
+WIZZA ENGINE v2.5.18 | NATIVE PROCESS BRIDGE, NVML TELEMETRY & LOG PARSER
 ======================================================================
 100% pure Wizza implementation using Python stdlib + ctypes (nvml.dll / kernel32.dll).
 Zero dependency on external control packages.
@@ -546,6 +546,15 @@ class EngineError(RuntimeError):
         self.error_code = error_code
 
 
+def safe_remote_args(args, features):
+    """Old workers assume top-10. Keep helper caches without their unsafe reduction."""
+    if "--remote-expert-opt" not in args or "remote-topk-v1" in features:
+        return args
+    print("[wizza] Remote Cache: legacy worker, disabling --remote-expert-opt. "
+          "Update the CUDA worker to enable model-specific routing.", file=sys.stderr, flush=True)
+    return [a for a in args if a != "--remote-expert-opt"]
+
+
 def native_draft_status(log, args, quant="Q4"):
     """Only count positive startup messages, never CLI paths or a previous process."""
     df2 = any(line.startswith(("wizza serve: DFlash2 drafter on (", "wizza generate: DFlash2 drafter on ("))
@@ -589,6 +598,12 @@ class WizzaEngineBridge:
             if os.path.isfile(alt):
                 self.exe = alt
         raw_args = list(cfg.get("args") or [])
+        if "--remote-expert-opt" in raw_args:
+            tools = str(root / "tools")
+            if tools not in sys.path:
+                sys.path.insert(0, tools)
+            from wizza_qwen4 import pack_features
+            raw_args = safe_remote_args(raw_args, pack_features(Path(self.exe)))
         # The launcher already verified and staged these files. Keep AutoPack,
         # NumPy and per-session profiling out of a normal inference process.
         # Support standalone server configs from older installs on first use.

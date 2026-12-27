@@ -44,6 +44,29 @@ def main() -> int:
         failed.append("remote_expert_opt.cu must not hardcode K = 10")
     if re.search(r"kWindowMaxT\s*\*\s*10\b", exp):
         failed.append("remote_experts.cpp must not hardcode a top-10 CAP")
+    import sys
+    sys.path.insert(0, str(ROOT / "server"))
+    from wizza_engine import safe_remote_args
+    for extra in ([], ["--draft-model", "test.pack"]):
+        base = ["--expert-cache-device1", "auto", *extra]
+        requested = [*base, "--remote-expert-opt"]
+        if safe_remote_args(requested, set()) != base:
+            failed.append("legacy workers must retain cache and draft only")
+        if safe_remote_args(requested, {"remote-topk-v1"}) != requested:
+            failed.append("new workers must retain optimized remote routing")
+    import wizza_router as router
+    from unittest.mock import patch
+    for stem in ("wizza-engine", "wizza-engine-direct", "wizza-flashnext"):
+        alt = "bin/" + ("wizza-flashnext" if stem == "wizza-flashnext" else "wizza-engine") + "-allbits.exe"
+        cfg = dict(exe="bin/" + stem + ".exe", args=["--native", "model.gguf", *requested])
+        with patch.object(router, "verified_allbits", return_value=alt) as verify, patch.object(
+                router.q4, "pack_features", side_effect=lambda p: {"remote-topk-v1"} if p == ROOT / alt else set()):
+            assert router.choose_remote_worker(cfg, ROOT) is cfg
+            cfg["_auto_remote"] = True
+            assert router.choose_remote_worker(cfg, ROOT)["exe"] == alt
+            verify.assert_called_once_with(ROOT, ROOT / "model.gguf", stem == "wizza-flashnext")
+            verify.return_value = None
+            assert router.choose_remote_worker(cfg, ROOT) is cfg
     if failed:
         for item in failed:
             print(f"FAIL: {item}")

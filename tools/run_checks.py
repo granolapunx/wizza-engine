@@ -7,6 +7,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
 import time
@@ -54,6 +55,7 @@ def main() -> int:
         try:
             result = subprocess.run(
                 [sys.executable, str(path)],
+                env=dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8"),
                 cwd=ROOT,
                 capture_output=True,
                 text=True,

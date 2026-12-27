@@ -73,8 +73,8 @@ def verify_cuda():
     for geometry in ("q4_lite", "flash_next"):
         folder = ROOT / "native-v2" / ("build-spark-" + geometry)
         subprocess.run(["cmake", "--build", str(folder), "--target", "check_mixed_cuda",
-                        "check_expert_cuda", "-j", os.environ["JOBS"]], check=True)
-        for args in (["check_mixed_cuda", "--all-pairs"], ["check_mixed_cuda"], ["check_expert_cuda"]):
+                        "check_expert_cuda", "check_remote_routing", "-j", os.environ["JOBS"]], check=True)
+        for args in (["check_mixed_cuda", "--all-pairs"], ["check_mixed_cuda"], ["check_expert_cuda"], ["check_remote_routing"]):
             subprocess.run([str(folder / args[0]), *args[1:]], check=True)
     for args in (["native-v2/nemo/build.py", "--test"], ["native-v2/nemo/test_pairs.py"],
                  ["native-v2/nemo/test_sparse.py"], ["native-v2/nemo/test_target.py"],

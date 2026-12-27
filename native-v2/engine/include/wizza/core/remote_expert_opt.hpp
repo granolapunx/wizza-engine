@@ -35,6 +35,7 @@ public:
 
 private:
     friend class RemoteExperts;
+    friend struct RemoteRoutingTest;
     static size_t metadata_bytes();
     bool active() const { return weights_ != nullptr; }
     void prepare(const RemoteExperts& remote, void* metadata) const;

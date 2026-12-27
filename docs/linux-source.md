@@ -52,6 +52,10 @@ Open http://127.0.0.1:8090/ for Studio or use /v1/chat/completions. Check /api/w
 
 Pair tests exercise supported tensor layouts and kernels. Actual GGUF files still need compatible shapes, alignment, model geometry, tokenizer and enough memory. Muse uses CPU paths for types 34, 35 and 143 in this test. NemoChonk uses one visible GPU. The verification command requires no target weights. It cannot establish answer quality, speed or memory fit for every GPU or target file.
 
+## Remote Cache regression test
+
+Starting with v2.5.18, the verification step also runs `check_remote_routing` for Qwen4 and Flash Next. It checks production CUDA reduction and masked copies on one device. See [v2.5.18](release-2.5.18.md) for scope.
+
 ## Local validation
 
 The four HTTP smoke tests used a 65,536-token allocation, short prompts, High, greedy decoding and the normal output limits. The numeric result and the JSON array values matched for each target after removing one Markdown code fence on Qwen4. Qwen4 IQ4_XS and Flash Next IQ2_XS accepted DFlash2 tokens. The NemoChonk IQ2_XXS test explicitly enabled DFlash2. Muse IQ2_S probed both draft methods and kept ngram-mod because DFlash2 reached only 3 of 5 probe checks. Repeated calibration was disabled during these smoke tests. No long-context throughput or cross-GPU guarantee follows from them.

@@ -17,6 +17,8 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-ECEFED?style=for-the-badge&amp;labelColor=141614" alt="License MIT"></a>
 </p>
 
+[v2.5.18 source changes](docs/release-2.5.18.md) · [Verify a native binary and trace draft sources](docs/provenance.md)
+
 ## Wizza Desktop for Windows
 
 Wizza Engine 2.5.17 improves Qwen4 DFlash2 detection, reports the active drafter and adjusts expert caching on low-memory PCs. Linux now builds all four backends with one command.

@@ -1,0 +1,111 @@
+name: Native build and provenance
+on:
+  workflow_dispatch:
+    inputs:
+      vision_only:
+        type: boolean
+        default: false
+        description: Build and attest just the CPU vision binary
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }} on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.vision_only && '[{"os":"ubuntu-24.04","target":"vision"}]' || '[{"os":"ubuntu-24.04","target":"vision"},{"os":"ubuntu-24.04","target":"q4_lite"},{"os":"ubuntu-24.04","target":"flash_next"},{"os":"windows-2022","target":"q4_lite"},{"os":"windows-2022","target":"flash_next"}]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Linux build tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ninja-build
+      - name: Linux CUDA 12.9
+        if: runner.os == 'Linux' && matrix.target != 'vision'
+        run: |
+          curl -fsSLO https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-keyring_1.1-1_all.deb
+          sudo dpkg -i cuda-keyring_1.1-1_all.deb
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends cuda-nvcc-12-9 cuda-cudart-dev-12-9 cuda-driver-dev-12-9 cuda-cccl-12-9 libcublas-dev-12-9
+          echo /usr/local/cuda-12.9/bin >> "$GITHUB_PATH"
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+        if: runner.os == 'Windows'
+      - uses: Jimver/cuda-toolkit@6008063726ffe3309d1b22e413d9e88fed91a2f2 # v0.2.29
+        if: runner.os == 'Windows'
+        with:
+          cuda: '12.9.1'
+          method: network
+          sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev", "cccl"]'
+          log-file-suffix: ${{ matrix.target }}
+      - name: Build CPU vision encoder from pinned source
+        if: matrix.target == 'vision'
+        run: |
+          bash native-v2/build-linux-vision.sh
+          mkdir out
+          cp bin/strata-vision out/
+      - name: Compile native CUDA worker and regression binary
+        if: matrix.target != 'vision'
+        shell: bash
+        env:
+          GEOMETRY: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          nvcc --version
+          cmake -S native-v2/engine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DWIZZA_GEOMETRY="$GEOMETRY" \
+            '-DCMAKE_CUDA_ARCHITECTURES=75-real;80-real;86-real;89-real;120-real;120-virtual' \
+            '-DCMAKE_CUDA_FLAGS=--threads 2'
+          cmake --build build --target wizza check_remote_routing -j 3
+          mkdir out
+          suffix=''
+          if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
+          worker=wizza-engine
+          if [[ "$GEOMETRY" == flash_next ]]; then worker=wizza-flashnext; fi
+          cp "build/wizza-engine$suffix" "out/$worker$suffix"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: native-${{ matrix.os }}-${{ matrix.target }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 14
+
+  provenance:
+    name: Attest native binaries
+    needs: build
+    if: always() && !cancelled() && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: native-*
+          path: artifacts
+      - name: Require the requested worker files
+        run: |
+          set -eu
+          test -s artifacts/native-ubuntu-24.04-vision/strata-vision
+          if [[ "${{ inputs.vision_only }}" == true ]]; then exit 0; fi
+          for spec in ubuntu-24.04 windows-2022; do
+            ext=''
+            if [ "$spec" = windows-2022 ]; then ext=.exe; fi
+            test -s "artifacts/native-$spec-q4_lite/wizza-engine$ext"
+            test -s "artifacts/native-$spec-flash_next/wizza-flashnext$ext"
+          done
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: artifacts/native-*/*
+          create-storage-record: false
