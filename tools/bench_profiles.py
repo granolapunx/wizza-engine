@@ -312,7 +312,8 @@ def _chat_stream(client: Client, model: str, messages: list[dict], *,
     cached_tokens = int(prompt_details.get("cached_tokens") or 0)
     total_tokens = int(usage.get("total_tokens") or (prompt_tokens + completion_tokens))
     ttft_ms = round((first - started) * 1000.0, 1) if first is not None else None
-    if first is not None and last is not None and last > first and completion_tokens > 1:
+    if (first is not None and last is not None and last > first and completion_tokens > 1
+            and content_chunks + reasoning_chunks > 0):
         decode_tok_s = round((completion_tokens - 1) / (last - first), 2)
     else:
         decode_tok_s = 0.0
@@ -457,15 +458,26 @@ class VramSampler:
             }
 
 
+FILLER_WORDS = (
+    "amber", "archive", "batch", "catalog", "delta", "entry", "folder", "harbor",
+    "index", "journal", "keeper", "ledger", "marker", "notice", "object", "packet",
+    "record", "section", "ticket", "value", "window", "yield", "zephyr", "anchor",
+)
+
+
 def _filler_block(nonce: str, approx_chars: int, tag: str) -> list[str]:
     lines: list[str] = []
     total = 0
     i = 0
+    offset = int(hashlib.sha256(f"{nonce}:{tag}".encode("utf-8")).hexdigest()[:8], 16)
     while total < approx_chars:
-        digest = hashlib.sha256(f"{nonce}:{tag}:{i}".encode("utf-8")).hexdigest()
+        words = FILLER_WORDS
         line = (
-            f"Note {i:05d} [{digest[:12]}] shelf {int(digest[12:16], 16) % 97:02d} "
-            f"bin {int(digest[16:20], 16) % 53:02d} value {int(digest[20:26], 16) % 100000:05d}.\n"
+            f"The {words[(i + offset) % len(words)]} "
+            f"{words[(i * 5 + 3 + offset) % len(words)]} "
+            f"{words[(i * 7 + 5 + offset) % len(words)]} "
+            f"{words[(i * 11 + 7 + offset) % len(words)]} record notes a stored item "
+            f"with normal status and shelf {i % 97:02d} value {i % 10000:04d}.\n"
         )
         lines.append(line)
         total += len(line)

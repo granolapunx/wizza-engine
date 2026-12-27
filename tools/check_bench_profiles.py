@@ -363,6 +363,8 @@ class BenchProfileTests(unittest.TestCase):
         self.assertEqual(agent["summary"]["tool_calls"], 2)
         self.assertEqual(agent["summary"]["tool_names"], ["read_file", "run_tests"])
         self.assertEqual(agent["turns"][2]["tool_calls"], [])
+        self.assertEqual(agent["turns"][0]["decode_tok_s"], 0.0)
+        self.assertGreater(agent["turns"][2]["decode_tok_s"], 0)
         tool_contents = [
             m["content"] for r in self.state.requests for m in r["messages"] if m.get("role") == "tool"
         ]
