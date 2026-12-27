@@ -460,6 +460,11 @@ target_link_libraries(wizza_prefill PUBLIC wizza_engine wizza_pf_own ${_wizza_bl
 
 # ---- 9. wizza-engine.exe (Qwen4-35B-A3B Native Inference Binary) ------------
 add_executable(wizza src/program/generate.cpp)
+option(WIZZA_DIRECT_WORKER "Specialize for identical gate/up types and omit mixed CUDA kernels" OFF)
+if(WIZZA_DIRECT_WORKER)
+  set_property(SOURCE src/program/generate.cpp src/kernels/cuda/iq_kernels.cu
+               APPEND PROPERTY COMPILE_DEFINITIONS WIZZA_DIRECT_WORKER=1)
+endif()
 if(WIZZA_GEOMETRY STREQUAL "q4_lite")
   target_sources(wizza PRIVATE src/program/rtx_tune.cpp)
   target_compile_definitions(wizza PRIVATE WIZZA_RTX_TUNE=1)

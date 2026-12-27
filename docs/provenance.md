@@ -1,5 +1,9 @@
 # Native binaries and DFlash2 sources
 
+## v2.5.19
+
+The Windows runtimes, Linux Allbits workers and Linux vision helper are carried forward from v2.5.18. The two Linux Direct workers were built locally from this release with WIZZA_DIRECT_WORKER=ON. They have archive checksums and no GitHub build attestation. Use the v2.5.18 references below only for unchanged files covered by that build.
+
 ## Verify a native binary
 
 The [native workflow](../.github/workflows/native-provenance.yml) builds the Linux vision helper from the upstream revision pinned in [build-linux-vision.sh](../native-v2/build-linux-vision.sh). Full runs also compile Qwen4 and Flash Next from this repository for Windows and Linux. A separate job attests the individual executable files. GitHub-hosted builders compile the CUDA test executable without running GPU inference.

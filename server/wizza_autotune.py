@@ -292,6 +292,31 @@ def _probe_nvidia_gpus() -> list[GpuDeviceInfo]:
     return gpus
 
 
+def _linux_memory_budget(total, available, base=Path("/sys/fs/cgroup"), membership=Path("/proc/self/cgroup")):
+    # A container may expose host MemAvailable. Respect each visible cgroup v2
+    # ancestor, including a container whose mount already starts at its own root.
+    try:
+        rel = next(row[3:] for row in membership.read_text().splitlines() if row.startswith("0::"))
+        group = base / rel.lstrip("/")
+        if ".." in group.parts:
+            return total, available
+        while True:
+            limit = group / "memory.max"
+            if limit.is_file():
+                raw = limit.read_text().strip()
+                if raw.isdecimal():
+                    cap = int(raw)
+                    total = min(total, cap / 2**30)
+                    used = int((group / "memory.current").read_text())
+                    available = min(available, max(0, cap - used) / 2**30)
+            if group == base:
+                break
+            group = group.parent
+    except (OSError, StopIteration, ValueError):
+        pass
+    return total, available
+
+
 def _probe_ram() -> tuple[float, float]:
     if sys.platform == "win32":
         try:
@@ -315,14 +340,41 @@ def _probe_ram() -> tuple[float, float]:
             tot = info.get("MemTotal", 0) / (1024**2)
             avail = info.get("MemAvailable", info.get("MemFree", 0)) / (1024**2)
             if tot > 0:
+                if sys.platform.startswith("linux"):
+                    tot, avail = _linux_memory_budget(tot, avail)
                 return round(tot, 2), round(avail, 2)
         except Exception:
             pass
     return 32.0, 16.0
 
 
+def _linux_l3_cores(cpus, base=Path("/sys/devices/system/cpu")):
+    domains = {}
+    try:
+        for cpu in cpus:
+            folder = base / f"cpu{cpu}"
+            l3 = next(p for p in (folder / "cache").glob("index*")
+                      if (p / "level").read_text().strip() == "3")
+            domain = (l3 / "shared_cpu_list").read_text().strip()
+            core = tuple(int((folder / "topology" / key).read_text())
+                         for key in ("physical_package_id", "core_id"))
+            domains.setdefault(domain, set()).add(core)
+        widths = {len(cores) for cores in domains.values()}
+        if (len(domains) > 1 and len(widths) == 1
+                and len(set().union(*domains.values())) == len(domains) * min(widths)):
+            return min(widths)
+    except (OSError, ValueError, StopIteration):
+        pass
+    return 0
+
+
 def _l3_cores() -> int:
-    """Cores sharing the first L3 on a uniform Windows multi-cache CPU."""
+    """Physical cores per L3 for symmetric cache domains visible to this process."""
+    if sys.platform.startswith("linux") and hasattr(os, "sched_getaffinity"):
+        try:
+            return _linux_l3_cores(os.sched_getaffinity(0))
+        except OSError:
+            return 0
     if sys.platform != "win32" or ctypes.sizeof(ctypes.c_size_t) != 8:
         return 0
     lib = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -2245,10 +2297,12 @@ def _cache_budget(cfg, root, pack, mib, changes):
 
 
 def _stable_qwen4_schedule(cfg, gpu, root, changes):
-    """Reconstruct the historical IQ4_XS plan for device-local cache migration only."""
+    """Build the guarded IQ4_XS candidate for migration or a fresh timing trial."""
     env, args = cfg["env"], cfg["args"]
     if (os.environ.get("WIZZA_ADA_STABLE", env.get("WIZZA_ADA_STABLE", "1")) == "0"
-            or Path(cfg.get("exe", "")).name.lower() != "wizza-engine-allbits.exe"
+            or Path(cfg.get("exe", "")).name.lower() not in (
+                ("wizza-engine", "wizza-engine-allbits", "wizza-engine-allbits.exe") if sys.platform.startswith("linux")
+                else ("wizza-engine-allbits.exe",))
             or any(k in os.environ or k in env for k in (
                 "WIZZA_PREFILL_CPU_SHARE", "WIZZA_DF2_PHASE", "WIZZA_DF2_ADAPTIVE",
                 "WIZZA_SPEC_FIXED", "WIZZA_SPEC_FIXED_TABLE", "WIZZA_DETERMINISTIC"))

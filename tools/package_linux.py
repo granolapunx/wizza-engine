@@ -39,6 +39,7 @@ def stage(out, build, cuda, wheels):
     install(out, build/"strata-vision", "bin/strata-vision")
     for family, name in (("q4_lite","wizza-engine"), ("flash_next","wizza-flashnext")):
         install(out, build/family/"wizza-engine", "bin/"+name)
+        install(out, build/family/"wizza-engine-direct", "bin/"+name+"-direct")
     # Both bundled Q4 drafts ship with the Apache license and source notices.
     for notice in ("Apache-2.0.txt", "DFlash2-Linux-notices.txt"):
         install(out, ROOT / "docs" / "licenses" / notice, "bin/licenses/" + notice)
@@ -61,6 +62,12 @@ def stage(out, build, cuda, wheels):
                                capture_output=True, text=True, timeout=30, check=True)
         if "split-gu-v2" not in (probe.stdout+" "+probe.stderr).split():
             raise ValueError(f"{name} lacks the v2.5.13 mixed gate/up kernels")
+        direct = out / "bin" / (name + "-direct")
+        caps = subprocess.check_output([str(direct.resolve()), "--wizza-pack-features"],
+                    env=dict(os.environ, LD_LIBRARY_PATH=str((out/"bin").resolve())),
+                    text=True, timeout=30).split()
+        if "direct-gu-v1" not in caps or "split-gu-v2" in caps:
+            raise ValueError(f"Invalid Direct worker for {name}")
     for wheel in wheels.glob("*.whl"):
         install(out, wheel, "bin/wheels/"+wheel.name)
     for tag in ("cp312","cp314"):

@@ -30,11 +30,24 @@ The full source bundle includes five DFlash2 files, the pinned Dense source arch
 
 The small source archive downloads Python dependencies, the pinned llama.cpp source, and, if the drafts are missing, both Windows v2.5.16 release volumes (about 3.6 GB total). Only the five specified draft data files are extracted. The installer checks SHA-256 hashes before installation. To reuse an existing set, point WIZZA_DRAFT_DIR at the extracted bin directory or a directory containing both volumes. A conflicting draft stops installation. Keep the inner ZIP files intact.
 
+## Prebuilt server
+
+Save both Linux server parts in one directory. Check each download against SHA256SUMS.txt, then extract them together.
+
+~~~bash
+cat wizza-engine-v2.5.19-linux-x64.tar.gz.00{1,2} | tar -xz
+cd wizza-engine-v2.5.19
+~~~
+
+The offline source bundle is a separate, single archive.
+
 ## AutoTune on Linux
 
-The default build installs one CUDA worker for each Qwen family. Each supports multiple quantizations. AutoTune still configures the worker and checks DFlash2 eligibility. It only times Direct against Allbits if two compatible workers are installed and the active worker belongs to that pair.
+The prebuilt server and the default source build include Direct and Allbits for both Qwen4 and Flash Next. The standard worker name runs Allbits. The second executable ends in `-direct`. Each must support the actual model layout before AutoTune compares them. Mixed gate/up pairs requiring Allbits stay on that worker.
 
-The Windows IQ4_XS Focus profile can also try a fixed DFlash2 cost table and locking a separate PLE shard in RAM. Linux uses its own memory plan. WSL2 users can reduce cross-filesystem reads by keeping the GGUF shards on a Linux filesystem.
+AutoTune checks the RAM available to the process, including visible cgroup v2 limits. A separate PLE shard can be tested in RAM when there is room for the expert arena, the shard and safety margins. Linux also checks the hard memory lock limit (`ulimit -Hl` in KiB). A low limit skips the RAM trial. An unsuccessful lock cannot win. Use `WIZZA_PLE_AUTO_RAM=0` to skip the optional RAM trial.
+
+WSL2 shares the host GPU and may expose a different CPU cache topology. A slow mounted drive can lengthen the first comparison. AutoTune reuses a successful result for up to seven days on the same plan.
 
 ## Launch
 

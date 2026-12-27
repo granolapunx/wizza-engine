@@ -417,16 +417,16 @@ class WorkerTest(unittest.TestCase):
         pair=w._lineup((self.base,self.alt),raw,self.report)
         def profiles(available):
             return w._profiles(pair,raw,self.report,self.root,available)
-        with patch.object(tune,'_stable_qwen4_schedule',return_value=None):
+        with patch.object(tune,'_stable_qwen4_schedule',return_value=None), patch.object(w,'_can_lock',return_value=False):
             self.assertIs(profiles(40),pair)
         def stable(cfg,*args):
             cfg['env']['WIZZA_SPEC_FIXED_TABLE']='12,14'
-        with patch.object(tune,'_stable_qwen4_schedule',side_effect=stable):
+        with patch.object(tune,'_stable_qwen4_schedule',side_effect=stable), patch.object(w,'_can_lock',return_value=True):
             lo=profiles(9)
             hi=profiles(40)
             self.assertEqual(len(hi),4)
             self.assertEqual(w.decode._arg(lo[3]['args'],'--ple-io'),'mmap')
-            self.assertEqual(w.decode._arg(hi[3]['args'],'--ple-io'),'ram' if os.name=='nt' else 'mmap')
+            self.assertEqual(w.decode._arg(hi[3]['args'],'--ple-io'),'ram')
             self.assertEqual(w.decode._arg(pair[2]['args'],'--ple-io'),'mmap')
             self.assertNotIn('WIZZA_SPEC_FIXED_TABLE',pair[2]['env'])
             self.assertEqual(hi[3]['max_tokens'],self.base['max_tokens'])
@@ -441,7 +441,81 @@ class WorkerTest(unittest.TestCase):
             self.assertTrue(w._decision([[t[0],t[3]] for t in trials],16384)[0])
             self.assertEqual(w._fastest(trials,16384,4)[0],2)
             self.report.preset_kind='turbo'
-            self.assertIs(profiles(40),pair)
+            self.assertEqual(profiles(40)[-1]['_worker_label'],'Allbits-ram')
+
+    def test_no_l3_and_lock_limits(self):
+        for name in ('a.gguf', 'rows.gguf'):
+            (self.root/name).write_bytes(b'weights')
+        pair = (self.base, self.alt)
+        self.alt['args'].extend(['--ple-gguf','rows.gguf'])
+        def lineup(available=50):
+            return w._profiles(pair,self.base,self.report,self.root,available)
+        with patch.object(w, '_can_lock', return_value=False):
+            self.assertIs(lineup(),pair)
+        with patch.object(w, '_can_lock', return_value=True):
+            self.assertIs(lineup(8),pair)
+            for method in ('direct','mmap'):
+                tune._set_arg(self.alt['args'],'--ple-io',method)
+                prof = lineup()[-1]
+                self.assertEqual(w.decode._arg(prof['args'],'--ple-io'),'ram')
+                self.assertEqual(w.decode._arg(self.alt['args'],'--ple-io'),method)
+                self.assertEqual(prof['max_tokens'], self.alt['max_tokens'])
+            with patch.dict(os.environ, WIZZA_PLE_AUTO_RAM='0'):
+                self.assertIs(lineup(),pair)
+            tune._set_arg(self.alt['args'],'--ple-gguf','a.gguf')
+            self.assertIs(lineup(),pair)
+
+    def test_linux_topology_and_cgroup(self):
+        for i in range(8):
+            p=self.root/f'cpu{i}'
+            cache=p/'cache/index3'
+            cache.mkdir(parents=True)
+            (cache/'level').write_text('3')
+            (cache/'shared_cpu_list').write_text('0-3' if i<4 else '4-7')
+            (p/'topology').mkdir()
+            (p/'topology/core_id').write_text(str(i//2))
+            (p/'topology/physical_package_id').write_text('0')
+        self.assertEqual(tune._linux_l3_cores(range(8),self.root),2)
+        self.assertEqual(tune._linux_l3_cores(range(6),self.root),0)
+        self.assertEqual(tune._linux_l3_cores(range(4),self.root),0)
+        member=self.root/'membership'
+        member.write_text('0::/child')
+        for p,limit,used in [(self.root,32,28),(self.root/'child',16,4)]:
+            p.mkdir(exist_ok=True)
+            (p/'memory.max').write_text(str(limit<<30))
+            (p/'memory.current').write_text(str(used<<30))
+        self.assertEqual(tune._linux_memory_budget(64,55,self.root,member),(16,4))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux lock limits")
+    def test_linux_lock_limit(self):
+        import resource
+        with patch.object(resource,'getrlimit',return_value=(1024,8192)):
+            self.assertTrue(w._can_lock(8192))
+            self.assertFalse(w._can_lock(8193))
+        with patch.object(resource,'getrlimit',return_value=(1024,resource.RLIM_INFINITY)):
+            self.assertTrue(w._can_lock(12<<30))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux packaged workers")
+    def test_linux_worker_resolution(self):
+        import wizza_router as router
+        (self.root/'bin').mkdir()
+        def caps(path):
+            return {'direct-gu-v1'} if path.name.endswith('-direct') else {'split-gu-v2'}
+        with patch.object(router.flash, 'inspect_target'):
+            for flash in (True,False):
+                name='bin/wizza-flashnext' if flash else 'bin/wizza-engine'
+                for path in (name,name+'-direct'):
+                    p=self.root/path
+                    p.write_bytes(b'bin')
+                    p.chmod(0o755)
+                with patch.object(router.q4,'view_capability',return_value='ple-q4_1'), \
+                        patch.object(router.q4,'pack_features',side_effect=lambda p: caps(p)|{'ple-q4_1'}), \
+                        patch.object(router.q4,'locate_ple',return_value=True), patch.object(router.q4,'_table',return_value=()), \
+                        patch.object(router.q4.pack,'resolve_shards',return_value=[]), patch.object(router.q4,'can_map_ple',return_value=True), \
+                        patch.object(router.q4,'expert_support',return_value=''):
+                    for alt in (False,True):
+                        self.assertEqual(router.verified_worker(self.root,self.root/'x',flash,allbits=alt),
+                                         name if alt else name+'-direct')
 
     def test_optional_ple_failure(self):
         pair = [dict(self.base, tokenizer='tokenizer', index=i) for i in range(4)]

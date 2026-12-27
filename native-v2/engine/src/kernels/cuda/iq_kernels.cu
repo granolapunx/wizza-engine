@@ -5931,10 +5931,14 @@ const float* hadamard_device_signs(const float* host, int width) {
 }
 
 bool native_expert_supported(int gu_type, int d_type, int64_t n_embd, int64_t n_ff) noexcept {
+#if defined(WIZZA_DIRECT_WORKER)
+    if (mixed_gu(gu_type)) return false;
+#else
     if (mixed_gu(gu_type))
         return ((n_embd == 2048 && n_ff == 512) || (n_embd == 2560 && n_ff == 640)) &&
                native_expert_supported(gu_role(gu_type, false), d_type, n_embd, n_ff) &&
                native_expert_supported(gu_role(gu_type, true), d_type, n_embd, n_ff);
+#endif
     const int qg = gu_qk(gu_type), qd = d_qk(d_type);
     // a type without row bytes would make every row (and the up/down offsets) 0: refused, not run wrong
     return qg > 0 && qd > 0 && iq_row_bytes(gu_type, n_embd) > 0 && iq_row_bytes(d_type, n_ff) > 0 && is_iq(gu_type) && is_iq(d_type) && n_embd % qg == 0 && n_ff % qd == 0 &&
@@ -7456,6 +7460,12 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
     switch (L.gu_type) {
 #define WIZZA_GU(T) case T: launch_gu<T>(ggu, s, grp_ptr, grp_start, n_groups, ent_tok, X, L, gate, up); break;
         WIZZA_GU_FMTS(WIZZA_GU)
+#if defined(WIZZA_DIRECT_WORKER)
+#undef WIZZA_GU
+        default:
+            std::fprintf(stderr, "Direct worker cannot serve gate/up type %d\n", L.gu_type);
+            std::exit(1);
+#else
 #define WIZZA_PAIR(I,G,U) case I: mixed_gu_kernel<G,U><<<ggu,256,0,s>>>(grp_ptr,grp_start,n_groups,ent_tok,X,L,gate,up); break;
         WIZZA_MIXED_GU(WIZZA_PAIR)
 #undef WIZZA_PAIR
@@ -7476,6 +7486,7 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
                 }
             }
             break;
+#endif
     }
 #if WIZZA_EXP_LAYOUTS
     }

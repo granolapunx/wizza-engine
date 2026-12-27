@@ -27,16 +27,22 @@ build_one() {
     out_name="wizza-flashnext"
   fi
   echo "[WIZZA DGX SPARK] Configuring geometry=${geo} archs=${CUDA_ARCHS} jobs=${JOBS}..."
-  cmake -S engine -B "${bdir}" -G Ninja \
-    -DCMAKE_BUILD_TYPE=Release \
-    -DWIZZA_GEOMETRY="${geo}" \
-    -DCMAKE_CUDA_ARCHITECTURES="${CUDA_ARCHS}" \
-    -DCMAKE_CUDA_FLAGS="--threads 4"
-  cmake --build "${bdir}" --target wizza -j "${JOBS}"
   mkdir -p ../bin
-  cp -f "${bdir}/wizza-engine" "../bin/${out_name}"
-  chmod +x "../bin/${out_name}"
-  echo "[WIZZA DGX SPARK] Installed ../bin/${out_name}"
+  # Only generate.cpp and iq_kernels.cu change between these builds.
+  # Finish with the full mixed-quant worker at the standard path.
+  for direct in ON OFF; do
+    local suffix=""
+    if [[ "$direct" == ON ]]; then suffix="-direct"; fi
+    cmake -S engine -B "$bdir" -G Ninja \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DWIZZA_GEOMETRY="$geo" \
+      -DWIZZA_DIRECT_WORKER="$direct" \
+      -DCMAKE_CUDA_ARCHITECTURES="$CUDA_ARCHS" \
+      -DCMAKE_CUDA_FLAGS="--threads 4"
+    cmake --build "$bdir" --target wizza -j "$JOBS"
+    install -m 755 "$bdir/wizza-engine" "../bin/$out_name$suffix"
+    echo "[WIZZA DGX SPARK] Installed ../bin/$out_name$suffix"
+  done
 }
 
 if [[ "$TARGET" == "all" ]]; then

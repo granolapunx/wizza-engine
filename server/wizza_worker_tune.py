@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import os
+import sys
 import re
 import tempfile
 import threading
@@ -68,6 +69,8 @@ def _pair(cfg, raw, report, root):
         return
     workers = [verified_worker(root, source, flash, allbits=x) for x in (False, True)]
     if not all(workers) or (root / cfg['exe']).resolve() not in [(root / w).resolve() for w in workers]:
+        return
+    if all((root / w).exists() for w in workers) and (root / workers[0]).samefile(root / workers[1]):
         return
     return tuple(dict(cfg, exe=w) for w in workers)
 
@@ -340,7 +343,7 @@ def _lineup(pair, raw, report):
     # thread on the same L3 domain. Keep Flash's independent Turbo schedule.
     alt = pair[1]
     args, hw = alt['args'], report.hardware
-    if (not Path(alt['exe']).stem.startswith('wizza-engine-')
+    if (not Path(alt['exe']).stem.startswith('wizza-engine')
             or hw.l3_cores < 3 or hw.is_hybrid_intel
             or decode._arg(args, '--pool-workers') != str(hw.l3_cores)
             or decode._arg(args, '--host-core') != 'last'
@@ -358,57 +361,91 @@ def _lineup(pair, raw, report):
     return (*pair, local)
 
 
+def _can_lock(size):
+    if os.name == 'nt':
+        return True
+    if sys.platform.startswith('linux'):
+        try:
+            import resource
+            hard = resource.getrlimit(resource.RLIMIT_MEMLOCK)[1]
+            return hard == resource.RLIM_INFINITY or hard >= size
+        except (ImportError, AttributeError, OSError, ValueError):
+            return False
+    return False
+
+
+def _try_ram(candidate, raw, root, available):
+    args = candidate['args']
+    shard = decode._arg(args, '--ple-gguf')
+    if (not shard or decode._arg(args, '--ple-io') not in ('mmap','direct')
+            or (decode._arg(raw.get('args', ()), '--ple-io') not in (None, 'mmap')
+                and not raw.get('_auto_ada'))
+            or any(k in env for env in (os.environ, raw.get('env', {}), candidate['env'])
+                   for k in ('WIZZA_PLE_IO', 'WIZZA_PLE_AUTO_RAM'))):
+        return False
+    path = root / shard
+    try:
+        if not path.is_file() or path.samefile(root / decode._arg(args, '--native')):
+            return False
+        size = path.stat().st_size
+    except (OSError, TypeError):
+        return False
+    reserve = size / 2**30 + 2
+    if not size or available < _headroom(candidate, root) + reserve or not _can_lock(size):
+        return False
+    candidate['_ple_reserve_gib'] = reserve
+    tune._set_arg(args, '--ple-io', 'ram')
+    return True
+
+
 def _profiles(pair, raw, report, root, available):
-    # A matching old cache key is sufficient for migration, but not necessary
-    # for a new A/B trial. Never reuse old times to pick a winner.
-    if len(pair) != 3:
+    # A Linux VM may expose no L3 domains. PLE residency is independent of
+    # topology. Never invent a CPU schedule when topology is unavailable.
+    if not raw.get('_auto_ada') or len(pair) not in (2, 3):
         return pair
-    local = pair[2]
+    local = pair[-1]
     args = local['args']
-    if (not raw.get('_auto_ada') or getattr(report, 'preset_kind', '') != 'focus'
-            or decode._arg(args, '--draft-conf') != '0.20'
-            or decode._arg(args, '--spec') != '8' or decode._arg(args, '--draft-cap') != '8'
-            or decode._arg(args, '--ple-io') != 'mmap'
-            or 'IQ4_XS' not in Path(decode._arg(args, '--native')).name.upper()
-            or local.get('_df2_quant', 'Q4') != 'Q4'):
+    if decode._arg(args, '--ple-io') not in ('mmap','direct'):
         return pair
     candidate = copy.deepcopy(local)
-    gpu = report.hardware.device(report.primary_gpu_index)
-    tune._stable_qwen4_schedule(candidate, gpu, root, [])
-    if ('WIZZA_SPEC_FIXED_TABLE' not in candidate['env']
-            or 'WIZZA_SPEC_FIXED_TABLE' in local['env']):
-        return pair
-    # Windows prefetches PLE rows after drafting. Lock only a dedicated
-    # shard when enough physical memory remains for experts, chat and OS.
-    shard = decode._arg(args, '--ple-gguf')
-    if (os.name == 'nt' and shard and decode._arg(raw.get('args', ()), '--ple-io') in (None,'mmap')
-            and 'WIZZA_PLE_IO' not in os.environ
-            and 'WIZZA_PLE_AUTO_RAM' not in os.environ
-            and 'WIZZA_PLE_AUTO_RAM' not in candidate['env']):
-        path = root / shard
-        if path.is_file() and not path.samefile(root / decode._arg(args, '--native')):
-            reserve = path.stat().st_size / 2**30 + 2
-            if available >= _headroom(candidate, root) + reserve:
-                candidate['_ple_reserve_gib'] = reserve
-                tune._set_arg(candidate['args'], '--ple-io', 'ram')
-    return (*pair, candidate)
+    if (len(pair) == 3 and decode._arg(args, '--ple-io') == 'mmap' and getattr(report, 'preset_kind', '') == 'focus'
+            and decode._arg(args, '--draft-conf') == '0.20'
+            and decode._arg(args, '--spec') == '8' and decode._arg(args, '--draft-cap') == '8'
+            and 'IQ4_XS' in Path(decode._arg(args, '--native')).name.upper()
+            and local.get('_df2_quant', 'Q4') == 'Q4'):
+        gpu = report.hardware.device(report.primary_gpu_index)
+        tune._stable_qwen4_schedule(candidate, gpu, root, [])
+        if ('WIZZA_SPEC_FIXED_TABLE' in candidate['env']
+                and 'WIZZA_SPEC_FIXED_TABLE' not in local['env']):
+            _try_ram(candidate, raw, root, available)
+            return (*pair, candidate)
+    candidate = copy.deepcopy(local)
+    if _try_ram(candidate, raw, root, available):
+        candidate['_worker_label'] = 'Allbits-ram'
+        return (*pair, candidate)
+    return pair
 
 
 _NAMES = ('Direct','Allbits','Allbits-host-local','Allbits-stable')
 
 
-def _fastest(trials, length, count):
+def _fastest(trials, length, count, names=_NAMES):
     if not isinstance(trials, list) or not trials or any(len(t) != count for t in trials):
         return 0, 'worker count mismatch'
     winners, reasons = [], []
     for i in range(1, count):
         matched = [[t[0], t[i]] for t in trials]
         win, why = _decision(matched, length)
-        reasons.append(_NAMES[i] + ' ' + why.replace('Allbits pooled decode', 'pooled decode'))
+        reasons.append(names[i] + ' ' + why.replace('Allbits pooled decode', 'pooled decode'))
         if win:
             winners.append((sum(row['decode_ms'] for t in trials for row in t[i]['rows']), i))
     # An optional schedule must preserve the reference checks passed by
     # the winning ordinary worker as well as Direct.
+    # A topology-free RAM trial can be the third profile.
+    if count == 3 and {i for _, i in winners} == {1, 2}:
+        if any(sum(t[2]['checks'][j] for t in trials) < sum(t[1]['checks'][j] for t in trials)
+               for j in range(len(_CHECKS))):
+            winners = [entry for entry in winners if entry[1] != 2]
     ordinary = [entry for entry in winners if entry[1] < 3]
     if ordinary and any(i == 3 for _, i in winners):
         ref = min(ordinary)[1]
@@ -425,7 +462,10 @@ def _compare(pair, root, length, emit):
     tok = WizzaTokenizer(root / pair[0]['tokenizer'])
     thinking = not Path(pair[0]['exe']).stem.startswith('wizza-flashnext')
     prompts = _prompts(tok, length, thinking)
-    deadline = time.monotonic() + 720
+    # Slow mounted GGUF files can take minutes per load on WSL. Budget
+    # for both orders, without changing a single serving or probe token.
+    deadline = time.monotonic() + (max(720, 2 * len(pair) * 360)
+                                   if sys.platform.startswith('linux') else 720)
     trials = []
     with tempfile.TemporaryDirectory(prefix='wizza-worker-') as tmp:
         for reverse in (False, True):
@@ -433,7 +473,7 @@ def _compare(pair, root, length, emit):
             runs = [None] * len(pair)
             for i in (reversed(order) if reverse else order):
                 cfg = pair[i]
-                name = _NAMES[i]
+                name = cfg.get('_worker_label', _NAMES[i])
                 emit(f'AutoTune {name} · code / JSON / reasoning / {length:,} tokens · pass {len(trials)+1}')
                 log = Path(tmp)/f'{len(trials)}-{name}.log'
                 try:
@@ -441,13 +481,13 @@ def _compare(pair, root, length, emit):
                 except (RuntimeError, OSError, ValueError) as exc:
                     # A failed optional memory placement must not discard
                     # successful Direct and Allbits measurements.
-                    if i != 3 or time.monotonic() >= deadline:
+                    if (i != 3 and not cfg.get('_ple_reserve_gib')) or time.monotonic() >= deadline:
                         raise
-                    emit(f'AutoTune skipped {_NAMES[i]} ({exc})')
+                    emit(f'AutoTune skipped {name} ({exc})')
                     runs.pop()
                     for previous in trials:
                         previous.pop()
-                    pair = pair[:3]
+                    pair = pair[:i]
                     continue
                 emit(f"{name} · " + ' / '.join(
                     f"{_SAMPLE*1000/r['decode_ms']:.1f} tok/s" for r in runs[i]['rows'])
@@ -506,27 +546,32 @@ def select(cfg, raw, report, root, emit):
                 emit(f'AutoTune Direct · probe incomplete ({exc})')
                 decode._write(path, dict(key=path.stem, failed=True))
                 return choice
-            if len(pair) == 4 and trials and all(len(t) == 3 for t in trials):
-                pair = pair[:3]  # partial lineup is valid only for this boot
+            if (len(pair) > 2 and trials and all(len(t) == len(pair) - 1 for t in trials)
+                    and (len(pair) == 4 or pair[-1].get('_ple_reserve_gib'))):
+                pair = pair[:-1]  # Partial lineup is valid only for this boot.
             elif len(trials) == 2 or (len(trials) == 1 and len(trials[0]) == len(pair) and all(
                     _reject(trials[0][0], candidate, length) for candidate in trials[0][1:])):
                 decode._write(path, dict(key=path.stem, trials=trials))
             source = 'measured'
-        idx, reason = _fastest(trials, length, len(pair))
+        names = tuple(plan.get('_worker_label', _NAMES[i]) for i, plan in enumerate(pair))
+        idx, reason = _fastest(trials, length, len(pair), names)
         name = 'Allbits' if idx else 'Direct'
         if idx >= 2:
             if tune._probe_ram()[1] < _headroom(pair[idx], root):
                 emit('AutoTune Direct · RAM changed since calibration')
                 return choice
             ple = decode._arg(pair[idx]['args'], '--ple-io')
-            reason = f'selected {_NAMES[idx]} · ' + reason
+            label = pair[idx].get('_worker_label', _NAMES[idx])
+            reason = f'selected {label} · ' + reason
         msg = f'AutoTune {name} · {source} · PLE {ple} · code / JSON / reasoning / {length:,} tokens · {reason}'
         report.changes.append(msg)
         emit(msg)
         if idx:
             if idx >= 2:
                 report.ple_io = ple
-                report.pool_workers = int(decode._arg(pair[idx]['args'], '--pool-workers'))
+                workers = decode._arg(pair[idx]['args'], '--pool-workers')
+                if workers:
+                    report.pool_workers = int(workers)
             return Choice(pair[idx], base, path)
     except Exception as exc:
         report.warnings.append(f'Native worker calibration skipped: {exc}')

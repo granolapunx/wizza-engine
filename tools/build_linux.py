@@ -99,6 +99,10 @@ def main():
         features = subprocess.check_output([str(BIN / name), "--wizza-pack-features"], text=True)
         if "split-gu-v2" not in features:
             raise RuntimeError(f"Missing mixed quant support: {name}")
+        direct = BIN / (name + "-direct")
+        caps = subprocess.check_output([str(direct), "--wizza-pack-features"], text=True).split()
+        if "direct-gu-v1" not in caps or "split-gu-v2" in caps:
+            raise RuntimeError(f"Invalid Direct worker: {direct}")
     if args.verify:
         verify_cuda()
     print("Linux ready: Qwen4, Flash Next, Muse Glimmer and NemoChonk.")

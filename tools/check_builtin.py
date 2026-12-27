@@ -1,6 +1,7 @@
 """Offline checks for the DFlash2 runtime and real PLE file layouts."""
 from pathlib import Path
 import hashlib
+import os
 import json
 import struct
 import tempfile
@@ -33,6 +34,10 @@ class RuntimeTests(unittest.TestCase):
             path = self.source / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
+            # DrvFS can report subsecond writes but round explicit utime to seconds.
+            # Start with a timestamp this same filesystem can actually restore.
+            stamp = 1701234567123456700
+            os.utime(path, ns=(stamp, stamp))
         specs = {name: (len(data), hashlib.sha256(data).hexdigest()) for name, data in self.contents.items()}
         stub = patch.object(assets, 'FILES', specs)
         stub.start()

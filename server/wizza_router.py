@@ -450,6 +450,16 @@ def verified_worker(root, source, is_flash, *, allbits):
     elif not is_flash:
         stem += "-direct"
     side = root / "bin" / (stem + (".exe" if os.name == "nt" else ""))
+    if sys.platform.startswith("linux"):
+        # The portable worker is Allbits. Keep its original path for launchers,
+        # mixed-quant models and existing single-worker installations.
+        family = "wizza-flashnext" if is_flash else "wizza-engine"
+        combined = root / "bin" / family
+        direct = root / "bin" / (family + "-direct")
+        if direct.is_file() and "direct-gu-v1" in q4.pack_features(direct):
+            if "split-gu-v2" not in q4.pack_features(combined):
+                return None
+            side = combined if allbits else direct
     if not side.is_file() or not os.access(side, os.X_OK) or not side.stat().st_size:
         return None
     try:
