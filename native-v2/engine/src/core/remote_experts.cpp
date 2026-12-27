@@ -1,5 +1,6 @@
 #include "wizza/core/remote_experts.hpp"
 #include "wizza/core/device.hpp"   // primary_device() (WIZZA_PRIMARY_DEVICE)
+#include "wizza/core/geometry.hpp"
 #include "wizza/core/remote_expert_opt.hpp"
 
 #include "wizza/kernels/cpu/expert_layout.hpp"
@@ -19,7 +20,7 @@ namespace wizza::core {
 namespace {
 constexpr int64_t H = wizza::kernels::cpu::H;
 constexpr int64_t FF = wizza::kernels::cpu::FF;
-constexpr int64_t CAP = wizza::kernels::kWindowMaxT * 10;   // a window's rows x top-10
+constexpr int64_t CAP = wizza::kernels::kWindowMaxT * wizza::core::kCompiledGeometry.n_expert_used;   // a window's rows x top-k
 
 // Small enough to copy as one pinned buffer per layer. The kernels read the
 // individual arrays through pointers into the same device allocation.

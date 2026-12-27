@@ -1,5 +1,6 @@
 #include "wizza/core/remote_expert_opt.hpp"
 #include "wizza/core/remote_experts.hpp"
+#include "wizza/core/geometry.hpp"
 #include "wizza/core/on_device.hpp"
 #include "wizza/kernels/cpu/expert_layout.hpp"
 #include "wizza/kernels/elementwise.hpp"
@@ -12,7 +13,8 @@
 namespace wizza::core {
 namespace {
 constexpr int64_t H = wizza::kernels::cpu::H;
-constexpr int K = 10, MAXT = wizza::kernels::kWindowMaxT, CAP = MAXT * K;   // (a window's rows)
+constexpr int K = (int) wizza::core::kCompiledGeometry.n_expert_used;
+constexpr int MAXT = wizza::kernels::kWindowMaxT, CAP = MAXT * K;   // (a window's rows)
 struct ReduceMeta { int32_t row[CAP]; float weight[CAP]; };
 
 bool check(cudaError_t status, std::string& err) {
