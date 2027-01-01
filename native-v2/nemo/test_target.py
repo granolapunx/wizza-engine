@@ -60,21 +60,51 @@ def main():
     lib=c.CDLL(str(path.resolve()))
     lib.nc_cache_probe.argtypes=[c.c_int]*3+[c.c_void_p]*2
     lib.nc_q8_probe.argtypes=[c.c_int]*3
-    lib.nc_spare_probe.argtypes=[c.c_int]
-    for width in (1,2,3,4,8):
-        result=lib.nc_spare_probe(width)
-        assert result==0,(width,result)
-    print('PASS KV slot retirement, transfer and reset for 5 batch widths')
+    for transfer in (lib.nc_spare_probe, lib.nc_queue_probe, lib.nc_projection_probe):
+        transfer.argtypes=[c.c_int]
+        for width in range(1, 9):
+            result=transfer(width)
+            assert result==0,(transfer.__name__,width,result)
+    print('PASS KV slot retirement, all three transfers and reset for 8 batch widths')
     rng=np.random.default_rng(71)
+    lib.nc_group_probe.argtypes=[c.c_void_p]*3+[c.c_int,c.c_void_p]
+    for n in (1,15,16,31,32,511,2047,2048,2049,4096):
+        kv=rng.integers(0,256,(n,688),dtype='u1')
+        kv[:,640:672].view('f2')[:]=rng.uniform(0.001,0.04,(n,16))
+        x=rng.normal(size=4096).astype('f4')
+        result=np.empty((2,4096),dtype='f4')
+        keys=np.zeros(2048,dtype='i4')
+        keys[:min(n,2048)]=rng.permutation(n)[:2048]
+        for ids in (None,keys.ctypes.data):
+            assert lib.nc_group_probe(kv.ctypes.data,x.ctypes.data,ids,n,result.ctypes.data)==0
+            assert np.isfinite(result).all()
+            np.testing.assert_array_equal(*result.view('u4'))
+    print('PASS grouped Q8 attention, 20 dense/sparse comparisons')
+    lib.nc_draft_tile_probe.argtypes=[c.c_void_p]*2
+    for scores in (np.zeros(262144,dtype='f4'),rng.normal(size=262144).astype('f4')):
+        ids=np.empty(32768,dtype='i4')
+        assert lib.nc_draft_tile_probe(scores.ctypes.data,ids.ctypes.data)==0
+        tiles=scores[32768:].reshape(-1,7,32).max(axis=2).argmax(axis=1)
+        start=32768+np.arange(1024)*224+tiles*32
+        np.testing.assert_array_equal(ids.reshape(-1,32),start[:,None]+np.arange(32))
+    print('PASS DFlash2 physical tiles, tie handling and vocabulary bounds')
+    lib.nc_route_scatter_probe.argtypes=[c.c_void_p,c.c_int,c.c_void_p]
+    for n in (1,31,32,33,640,10240,20480,40960):
+        for classes in (1,5,512):
+            ids=rng.integers(0,classes,n,dtype='i4')
+            dest=np.empty((2,n),dtype='i4')
+            assert lib.nc_route_scatter_probe(ids.ctypes.data,n,dest.ctypes.data)==0
+            np.testing.assert_array_equal(dest[0]*10+dest[1],np.argsort(ids,kind='stable'))
+    print('PASS stable MoE route scatter 24 cases')
     total=0
     for width in (1,2,3,4,8):
-        for count in (10*width,91,128):
+        for count in (10*width,91,128,129,161,256,257,512):
             total+=check_bank(lib,count,width,rng)
     print('PASS cache batches',total)
     if hasattr(lib,'nc_reuse_probe'):
         lib.nc_reuse_probe.argtypes=[c.c_int]*4+[c.c_void_p]*2
         for policy in (1,2):
-            cases=sum(check_bank(lib,count,width,rng,policy) for width in (1,2,3,4,8) for count in (10*width,91,128))
+            cases=sum(check_bank(lib,count,width,rng,policy) for width in (1,2,3,4,8) for count in (10*width,91,128,129,161,256,257,512))
             print('PASS reuse and CPU bypass' if policy==2 else 'PASS reuse',cases)
     checks=0
     for n in (1024,3072,4096,9216,12288):

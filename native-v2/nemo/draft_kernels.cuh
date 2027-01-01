@@ -45,6 +45,150 @@ __global__ void inject_kv(half *kv, int cap, const int *step, const float *k, co
     step+=blockIdx.z; k+=blockIdx.z*P; v+=blockIdx.z*P;
     kv[size_t(*step % cap) * 2048 + i] = __float2half(i < 1024 ? k[i] : v[i - 1024]);
 }
+// Q8_0 draft L4 KV layout: 2176 bytes/tok = [0..1023] K int8, [1024..2047] V int8, [2048..2175] 64 half scales.
+constexpr size_t DKV4_Q8_BYTES = 2176;
+// Layer 4 only. The target KV format is independent. The compressed
+// history is linear so only its unused tail can be lent to experts.
+constexpr int DKV_RECENT = 4096;
+constexpr size_t DKV4_Q4_BYTES = 1152;
+__device__ __forceinline__ int draft_q4(float x, half scale) {
+    int q = float(scale) ? __float2int_rn(__fdiv_rn(x, float(scale))) : 0;
+    return max(-7,min(7,q)) + 8;
+}
+__global__ void inject_kv_q8(byte_t *kv, byte_t *cold, int cap, const int *step, const float *k, const float *v) {
+    int g = blockIdx.x; // 0..31 (32 groups of 32 for 1024-dim K and V)
+    int lane = threadIdx.x; // 0..31
+    int tok_pos = step[blockIdx.z];
+    const float *kb = k + blockIdx.z * P + g * 32;
+    const float *vb = v + blockIdx.z * P + g * 32;
+    byte_t *row = kv + size_t(tok_pos % cap) * DKV4_Q8_BYTES;
+    half *sc = reinterpret_cast<half *>(row + 2048);
+
+    float kv_i = kb[lane];
+    float kd = mx(fabsf(kv_i)) / 127.f;
+    half kdh = __float2half(kd);
+    float kdf = float(kdh);
+    int kq = kdf ? __float2int_rn(__fdiv_rn(kv_i, kdf)) : 0;
+    kq = max(-127, min(127, kq));
+    row[g * 32 + lane] = byte_t(int8_t(kq));
+    if (!lane) sc[g] = kdh;
+
+    float vv_i = vb[lane];
+    float vd = mx(fabsf(vv_i)) / 127.f;
+    half vdh = __float2half(vd);
+    float vdf = float(vdh);
+    int vq = vdf ? __float2int_rn(__fdiv_rn(vv_i, vdf)) : 0;
+    vq = max(-127, min(127, vq));
+    row[1024 + g * 32 + lane] = byte_t(int8_t(vq));
+    if (!lane) sc[32 + g] = vdh;
+    if (cold) {
+        auto c = cold + size_t(tok_pos) * DKV4_Q4_BYTES;
+        half k4 = __float2half(mx(fabsf(kv_i)) / 7.f);
+        half v4 = __float2half(mx(fabsf(vv_i)) / 7.f);
+        int a = draft_q4(kv_i,k4), b = draft_q4(vv_i,v4);
+        int ka = __shfl_down_sync(0xffffffff,a,16), vb4 = __shfl_down_sync(0xffffffff,b,16);
+        if (lane < 16) {
+            c[g*16+lane] = byte_t(a | (ka<<4));
+            c[512+g*16+lane] = byte_t(b | (vb4<<4));
+        }
+        if (!lane) {
+            auto scales = reinterpret_cast<half *>(c+1024);
+            scales[g] = k4;
+            scales[32+g] = v4;
+        }
+    }
+}
+__device__ __forceinline__ float draft_read4(const byte_t *row, int g, int lane) {
+    int bits = row[16*g + (lane & 15)];
+    int val = ((bits >> ((lane >> 4)*4)) & 15) - 8;
+    return float(val)*float(reinterpret_cast<const half *>(row+1024)[g]);
+}
+template<bool Mixed>
+__global__ void df_attention_q8(const byte_t *cache, const byte_t *cold, int cap, const int *step, const float *q,
+                                const float *k, const float *v, float *out, bool local) {
+    int h = blockIdx.x, t = blockIdx.y, f = h / 3 * 128, j = threadIdx.x, w = j / 32, lane = j % 32;
+    int gb = f >> 5; // 0, 4, 8, ...
+    int pos = *step + 1, first = max(0, pos - cap + (local ? t + 1 : 0));
+    float query[4], acc[4] = {}, hi = -INFINITY, denom = 0;
+#pragma unroll
+    for (int a = 0; a < 4; ++a) query[a] = q[t * P + h * 128 + lane + 32 * a];
+    int i = first + w;
+    for (; i + 24 < pos; i += 32) {
+        float keys[4][4], vals[4][4];
+#pragma unroll
+        for (int tt = 0; tt < 4; ++tt) {
+            int token = i + tt * 8;
+            if (Mixed && token < pos - DKV_RECENT) {
+                auto src = cold + size_t(token)*DKV4_Q4_BYTES;
+#pragma unroll
+                for (int a=0; a<4; ++a) {
+                    keys[tt][a] = draft_read4(src,gb+a,lane);
+                    vals[tt][a] = draft_read4(src,gb+32+a,lane);
+                }
+                continue;
+            }
+            const byte_t *row = cache + size_t(Mixed ? token % DKV_RECENT : token % cap) * DKV4_Q8_BYTES;
+            const half *sc = reinterpret_cast<const half *>(row + 2048);
+#pragma unroll
+            for (int a = 0; a < 4; ++a) {
+                float dk = float(sc[gb + a]);
+                float dv = float(sc[32 + gb + a]);
+                keys[tt][a] = float(int8_t(row[f + a * 32 + lane])) * dk;
+                vals[tt][a] = float(int8_t(row[1024 + f + a * 32 + lane])) * dv;
+            }
+        }
+#pragma unroll
+        for (int tt = 0; tt < 4; ++tt) {
+            float dot = 0;
+#pragma unroll
+            for (int a = 0; a < 4; ++a) dot += query[a] * keys[tt][a];
+            float score = sum(dot) * 0.08838834764831845f;
+            float nm = fmaxf(hi, score), scale = expf(hi - nm), weight = expf(score - nm);
+            denom = denom * scale + weight;
+#pragma unroll
+            for (int a = 0; a < 4; ++a) acc[a] = acc[a] * scale + weight * vals[tt][a];
+            hi = nm;
+        }
+    }
+    for (; i < pos + int(gridDim.y); i += 8) {
+        // At most 24 prefix rows remain here, all recent.
+        const byte_t *row = (i < pos) ? (cache + size_t(Mixed ? i % DKV_RECENT : i % cap) * DKV4_Q8_BYTES) : nullptr;
+        const half *sc = row ? reinterpret_cast<const half *>(row + 2048) : nullptr;
+        float dot = 0;
+#pragma unroll
+        for (int a = 0; a < 4; ++a) {
+            float kv_val = row ? float(int8_t(row[f + a * 32 + lane])) * float(sc[gb + a])
+                               : k[(i - pos) * P + f + lane + 32 * a];
+            dot += query[a] * kv_val;
+        }
+        float score = sum(dot) * 0.08838834764831845f;
+        float nm = fmaxf(hi, score), scale = expf(hi - nm), weight = expf(score - nm);
+        denom = denom * scale + weight;
+#pragma unroll
+        for (int a = 0; a < 4; ++a) {
+            float value = row ? float(int8_t(row[1024 + f + a * 32 + lane])) * float(sc[32 + gb + a])
+                              : v[(i - pos) * P + f + lane + 32 * a];
+            acc[a] = acc[a] * scale + weight * value;
+        }
+        hi = nm;
+    }
+    __shared__ float values[8][128], m[8], z[8];
+    if (!lane) { m[w] = hi; z[w] = denom; }
+#pragma unroll
+    for (int a = 0; a < 4; ++a) values[w][lane + 32 * a] = acc[a];
+    __syncthreads();
+    if (j < 128) {
+        float mxv = m[0], r = 0, d = 0;
+#pragma unroll
+        for (int a = 1; a < 8; ++a) mxv = fmaxf(mxv, m[a]);
+#pragma unroll
+        for (int a = 0; a < 8; ++a) {
+            float s = expf(m[a] - mxv);
+            d += s * z[a]; r += s * values[a][j];
+        }
+        out[t * P + h * 128 + j] = r / d;
+    }
+}
 __global__ void pairwise(const float *gate, const float *prev, const float *next, float *score) {
     int j = threadIdx.x, t = blockIdx.x;
     float x = blocksum(gate[j] * prev[j] * next[t * 256 + j]);
@@ -185,6 +329,24 @@ __global__ void scatter_taps(const float *src,float *x) {
 // region of the vocabulary. Never apply this map to the verifier or sampler.
 constexpr int CORE=32768, EXTRA=32768;
 static_assert((V-CORE)==28*(EXTRA/4));
+// DFlash only. Keep all head lanes on one physical 32-row K-quant
+// stripe. A warp chooses the most promising tile among seven neighbours.
+// This gives 32K dynamic IDs plus the fixed 32K core. Target scoring and
+// the final sampler continue to read every row in the vocabulary.
+__global__ void shortlist_draft_tiles(const float *logits,int *map) {
+    const int group=blockIdx.x*8+threadIdx.x/32, lane=threadIdx.x&31;
+    const int base=CORE+group*224;
+    float best=-INFINITY;
+    int which=0;
+#pragma unroll
+    for(int i=0;i<7;++i){
+        float v=logits[blockIdx.z*V+base+i*32+lane];
+        if(v>best){best=v;which=i;}
+    }
+    int tile=maxloc(best,which);
+    if(unsigned(tile)>=7u)tile=0;
+    map[blockIdx.z*EXTRA+group*32+lane]=base+32*tile+lane;
+}
 __global__ void shortlist_draft(const float *logits,int *map) {
     int group=blockIdx.x*8+threadIdx.x/32, lane=threadIdx.x%32;
     int id=CORE+group*28+lane;

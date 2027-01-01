@@ -639,11 +639,17 @@ __device__ __forceinline__ void striped_block_dot(const byte_t *__restrict__ blk
     }
 }
 
-template <int Q, int M, int NW>
+struct MuseHead {
+    float scale, cap;
+    float *maxima;
+    int *indices;
+};
+
+template <int Q, int M, int NW, bool HEAD=false>
 __device__ __forceinline__ void striped_mm_body(const W &w, const Act *__restrict__ a,
                                                 float *__restrict__ y, int y_pitch,
                                                 int tile, int blk_start, int blk_step,
-                                                int z_off, int z_end) {
+                                                int z_off, int z_end, MuseHead head={}) {
 #if __CUDA_ARCH__ >= 800
     constexpr bool USE_TC = (M >= 4);
 #else
@@ -683,6 +689,44 @@ __device__ __forceinline__ void striped_mm_body(const W &w, const Act *__restric
     float acc[ACC_N] = {};
     for (int blk = blk_start + wid; blk < nb; blk += blk_step) {
         striped_block_dot<Q, M>(tile_base + size_t(blk) * (BS * 32), lane, blk, base_a, sh_iq3s, tc_ptr, acc);
+    }
+
+    // The TC output already has each row split over four adjacent lanes.
+    // Fuse target scaling, cap and tile maximum before spilling the logits.
+    if constexpr (HEAD && USE_TC) {
+        static_assert(NW==1 && (M==4 || M==8 || M==16));
+        const int gid=lane>>2, x=lane&3;
+        constexpr int stride=M==16 ? 4 : 2;
+        const float inv=head.cap>0 ? 1.f/head.cap : 0.f;
+#pragma unroll
+        for(int h=0;h<stride/2;++h){
+            const int row=gid+8*h;
+            float best=-1e38f;
+            int index=-1;
+#pragma unroll
+            for(int j=0;j<4;j++){
+#pragma unroll
+                for(int k=0;k<2;k++){
+                    const int c=tile*32+j*8+x*2+k;
+                    float v=acc[j*stride+h*2+k]*head.scale;
+                    if(head.cap>0) v=head.cap*tanhf(v*inv);
+                    if(row<M)y[size_t(row)*y_pitch+c]=v;
+                    if(v>best){best=v;index=c;}
+                }
+            }
+#pragma unroll
+            for(int s=2;s;s>>=1){
+                float val=__shfl_xor_sync(0xffffffff,best,s,4);
+                int id=__shfl_xor_sync(0xffffffff,index,s,4);
+                if(val>best || (val==best && id<index)){best=val;index=id;}
+            }
+            if(!x && row<M){
+                int out=row*gridDim.x+tile;
+                head.maxima[out]=best;
+                head.indices[out]=index;
+            }
+        }
+        return;
     }
 
     auto store_val = [&](int row_t, int col_r, float val) {
@@ -758,9 +802,19 @@ __device__ __forceinline__ void striped_mm_body(const W &w, const Act *__restric
     }
 }
 
+template<int M>
+__global__ void muse_head_q5(W w,const Act *a,float *logits,MuseHead head){
+    striped_mm_body<13,M,1,true>(w,a,logits,w.m,blockIdx.x,0,1,0,M,head);
+}
+
 template <int Q, int M, int NW>
 __global__ void striped_mm(W w, const Act *__restrict__ a, float *__restrict__ y,
                            int y_pitch, int z_off, int z_end) {
+    if (w.tile_ids) {
+        // Offset weights only. Output row order remains compact until Top16.
+        const int tile = blockIdx.x;
+        w.p += (ptrdiff_t(w.tile_ids[tile]) - tile) * (32 * w.bytes);
+    }
     striped_mm_body<Q, M, NW>(w, a, y, y_pitch, blockIdx.x, 0, NW, z_off, z_end);
 }
 

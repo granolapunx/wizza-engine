@@ -28,7 +28,11 @@ def profile_path(cfg, context, draft, free=None):
     # Broad RAM bands avoid reusing an all-pinned calibration after a
     # change to file-backed execution, without tuning for every MiB.
     staged = expert_storage(catalog, free)[0] if free is not None else set()
-    io = [os.getenv(k) for k in ('WIZZA_NEMO_READERS','WIZZA_NEMO_NO_HINT','WIZZA_NEMO_FLAT_CACHE','WIZZA_NEMO_CLASSIC_MX')]
+    io = [os.getenv(k) for k in ('WIZZA_NEMO_READERS','WIZZA_NEMO_NO_HINT','WIZZA_NEMO_FLAT_CACHE','WIZZA_NEMO_CLASSIC_MX',
+             'WIZZA_NEMO_HITS_FIRST','WIZZA_NEMO_LOOKAHEAD','WIZZA_NEMO_FETCH_CTAS',
+             'WIZZA_NEMO_NO_TC','WIZZA_NEMO_NO_PF_LOANS','WIZZA_NEMO_DRAFT_KV','WIZZA_NEMO_XXS_LUT','WIZZA_NEMO_FUSION','WIZZA_NEMO_FUSE_XXS','WIZZA_NEMO_NO_ROUTED_STREAM','WIZZA_NEMO_SERIAL_FETCH','WIZZA_NEMO_STALL_CACHE',
+             'WIZZA_NEMO_HINTS','WIZZA_NEMO_DRAFT_TILES','WIZZA_NEMO_COST_WINDOW','WIZZA_NEMO_SUFFIX_CHAIN','WIZZA_NEMO_DRAFT_CONF','WIZZA_NEMO_KV')]
+    if os.getenv('WIZZA_NEMO_MTP_Q4'):io.append(stamp(Path(os.environ['WIZZA_NEMO_MTP_Q4'])))
     key = [cfg['nemo_hardware'], io, os.getenv('WIZZA_NEMO_CPU_EXPERTS','auto'), context, (len(staged)+3)//4, [stamp(p) for p in files]]
     digest = hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()
     return root/'cache'/'nemo-autotune'/(digest+'.json')
@@ -53,16 +57,21 @@ def measure(d, window):
     d.window = (8 if window == 'confidence8' else 3) if d.confidence else (window or 2)
     d.adaptive = False
     params = dict(temperature=0, top_k=1, seed=42)
-    list(d.tokens(d.encode("Write a list of ten flowers."), params, 12))
+    list(d.tokens(d.encode("Write a list of ten flowers."), params, 12, reuse=False))
     tokens, seconds = [], 0.
     for prompt in PROBES:
         ids = d.encode(prompt)
         start = time.perf_counter()
-        tokens.append(list(d.tokens(ids, params, 48)))
+        tokens.append(list(d.tokens(ids, params, 48, reuse=False)))
         seconds += time.perf_counter() - start - d.ttft
     count = sum(max(0, len(seq)-1) for seq in tokens)
     if count < 48 or seconds <= 0:
         raise ValueError('Calibration sample too short')
+    # Cover streaming prefill separately from the timed decode region.
+    # Calibration must not leave prefix snapshots for the next trial.
+    if getattr(d,'stream_prefill_max',0):
+        ids=d.encode("Summarize the numbered list. " + " ".join(map(str,range(48))))
+        tokens.append(list(d.tokens(ids[:96],params,12,reuse=False)))
     return tokens, round(count / seconds, 3)
 
 
@@ -73,6 +82,75 @@ def choose(rates):
     return winner if winner in ('confidence','confidence8') else int(winner)
 
 
+def _fusion_auto():
+    return os.getenv("WIZZA_NEMO_FUSION", os.getenv("WIZZA_NEMO_FUSE_XXS","auto")) == "auto"
+
+
+def _probe_fusion(d, window, reference, rates):
+    """Screen each layer/width, then require an exact win in both timing orders."""
+    if not _fusion_auto() or not hasattr(d,'set_fused'):
+        return {}
+    key=str(window)
+    trial=dict(arm=key,base=rates[key],selected=False)
+    if hasattr(d,'fusion_plan'):
+        if not hasattr(getattr(d,'lib',None),'nc_fusion_plan'):
+            return {}
+        masks=d.fusion_plan()
+        if not masks:
+            return trial
+        trial.update(mask=masks,layers=sum(bool(m) for m in masks),
+                     widths=[sum((m>>w)&1 for m in masks) for w in range(8)])
+    if not d.set_fused(True):
+        return trial
+    try:
+        out,rate=measure(d,window)
+        trial.update(exact=out==reference,faster=rate)
+        if not trial['exact'] or rate<=1.025*trial['base']:
+            return trial
+        again,rate2=measure(d,window)
+        if not d.set_fused(False):
+            raise RuntimeError("Could not restore reference kernel")
+        control,base2=measure(d,window)
+        trial.update(exact=again==control==reference,recheck=rate2,control=base2)
+        if trial['exact'] and rate2>1.025*base2:
+            speed=round(2*rate*rate2/(rate+rate2),3)
+            if speed>trial['base'] and choose(dict(rates,**{key:speed}))==window and d.set_fused(True):
+                rates[key]=speed
+                trial['selected']=True
+        return trial
+    finally:
+        if not trial['selected'] and not d.set_fused(False):
+            raise RuntimeError("Could not disable fused verification")
+
+
+def _validate_fusion(trial,window,rates):
+    if not isinstance(trial,dict):
+        raise ValueError("Invalid fusion profile")
+    if not trial.get("selected"):
+        return
+    m=trial.get('mask')
+    if m is not None and (not isinstance(m,list) or len(m)!=40 or not any(m) or
+                          any(type(v) is not int or not 0<=v<(256 if window else 2) for v in m)):
+        raise ValueError("Invalid layer plan")
+    if not (trial["exact"] is True and 0<trial["base"]<1e6 and 0<trial["control"]<1e6 and
+            1.025*trial["base"]<trial["faster"]<1e6 and
+            1.025*trial["control"]<trial["recheck"]<1e6 and str(window)==trial["arm"] and
+            round(2*trial["faster"]*trial["recheck"]/(trial["faster"]+trial["recheck"]),3)==rates[str(window)]):
+        raise ValueError("Invalid fused kernel measurement")
+
+
+def _restore_fusion(d,trial):
+    if not trial.get('selected'):
+        return
+    if hasattr(d,'fusion_plan'):
+        mask=trial.get('mask')
+        if not mask or d.fusion_plan(mask)!=mask:
+            trial['selected']=False
+            return
+    if not d.set_fused(True):
+        trial['selected']=False
+
+
 def select(cfg, context):
     target, draft = cfg['nemo_target'], cfg.get('nemo_draft')
     # Do not give the later trial a larger pin budget just because the
@@ -80,11 +158,12 @@ def select(cfg, context):
     budget = available_ram()
     options = {"verify_pack":True} if cfg.get("nemo_verify_pack") else {}
     cpu = {}
+    fused = {}
     def probe_cpu(d, window, reference, speed):
         if os.getenv('WIZZA_NEMO_CPU_EXPERTS','auto') != 'auto' or not getattr(d,'cpu_supported',False) or not getattr(d,'cpu_pairs',1):
             return speed
         cores = getattr(os, 'process_cpu_count', os.cpu_count)() or 1
-        n = min(8, cores//2)
+        n = 6 if cores == 24 else (0 if cores < 2 else min(8, max(2, cores // 2)))
         d.check(d.lib.nc_reset(d.p))
         if not n or not d.set_cpu(n):
             return speed
@@ -106,7 +185,34 @@ def select(cfg, context):
         return d
 
     def direct(reason, rates=None):
-        return configure(Decoder(target, context, pin_budget=budget, **options), 0), dict(source=reason, window=0, rates=rates or {}, cpu=cpu)
+        d=configure(Decoder(target, context, pin_budget=budget, **options),0)
+        result=dict(source=reason,window=0,rates=rates or {},cpu=cpu)
+        if (not _fusion_auto() or not hasattr(getattr(d,'lib',None),'nc_fusion_plan')
+                or getattr(d,'cpu_workers',0) or reason=='fallback'):
+            return d,result
+        # Direct has its own bank sizes and scalar graph, independent of draft presence.
+        try:
+            fp=profile_path(cfg,context,Path(target),budget).with_suffix('.direct.json')
+            try:
+                obj=json.loads(fp.read_bytes())
+                scalar=obj['rates']
+                trial=obj['fused']
+                _validate_fusion(trial,0,scalar)
+                _restore_fusion(d,trial)
+            except (OSError,KeyError,TypeError,ValueError,AttributeError):
+                d.calibrating=True
+                ref,base=measure(d,0)
+                scalar={'0':base}
+                trial=_probe_fusion(d,0,ref,scalar)
+                d.check(d.lib.nc_reset(d.p))
+                d.calibrating=False
+                d.hits=d.lookups=d.prefilled=d.prefill_batches=d.verify_batches=0
+                save(fp,dict(rates=scalar,fused=trial))
+            result.update(fused=trial,rates=dict(result['rates'],**scalar))
+        except (OSError,ValueError,RuntimeError,MemoryError,KeyError):
+            d.close()
+            d=configure(Decoder(target, context, pin_budget=budget, **options),0)
+        return d,result
     def tuned(d, source, window, rates):
         configure(d, window)
         d.confidence = window in ('confidence','confidence8')
@@ -119,17 +225,17 @@ def select(cfg, context):
         d.windows = [0]*(getattr(d,'max_draft',3)+1)
         d.cpu_count = 0
         d.prefill_batches = d.verify_batches = 0
-        return d, dict(source=source, window=window, rates=rates, confidence=d.confidence, cpu=cpu)
+        return d, dict(source=source, window=window, rates=rates, confidence=d.confidence, cpu=cpu, fused=fused)
     if not draft:
         return direct('direct')
     override = os.getenv('WIZZA_NEMO_DFLASH_WINDOW','auto')
     if not cfg.get('nemo_race') or override != 'auto':
-        if override not in ('auto','1','2','3','8'):
-            raise ValueError('Use auto, 1, 2, 3 or 8 for the DFlash2 window')
+        if override not in ('auto','1','2','3','4','8'):
+            raise ValueError('Use auto, 1, 2, 3, 4 or 8 for the DFlash2 window')
         d = Decoder(target, context, draft, pin_budget=budget, **options)
-        if override == '8' and getattr(d,'max_draft',3) < 8:
+        if override != 'auto' and getattr(d,'max_draft',3) < int(override):
             d.close()
-            raise ValueError('Rebuild the Nemo runtime for window 8')
+            raise ValueError('Rebuild the Nemo runtime for this window')
         default_win = 'confidence8' if (getattr(d,'max_draft',3) >= 8 and getattr(d,'verify_max',0) >= 8) else 'confidence'
         return tuned(d, 'forced', default_win if override=='auto' else int(override), {})
     file = Path(draft)
@@ -153,7 +259,12 @@ def select(cfg, context):
                 raise ValueError('Invalid CPU probe')
             if t['selected'] and not (t['exact'] and t['active'] and t['overlap']==rates[key] and t['overlap']>1.025*t['gpu']):
                 raise ValueError('Unverified CPU probe')
+        trial=saved.get("fused",{})
+        _validate_fusion(trial,window,rates)
+        if trial.get('selected') and trials.get(str(window),{}).get('selected'):
+            raise ValueError("Conflicting CPU and GPU selections")
         cpu.update(trials)
+        fused.update(trial)
     except (OSError, KeyError, TypeError, ValueError, AttributeError):
         window = None
     if window == 0:
@@ -186,10 +297,13 @@ def select(cfg, context):
             if rates[str(best)] >= .9*rates['0']:
                 rates[str(best)] = probe_cpu(d, best, reference, rates[str(best)])
             window = choose(rates)
+            if window and not cpu.get(str(window),{}).get('selected'):
+                fused.update(_probe_fusion(d,window,reference,rates))
             source = 'measured'
-            save(path, dict(rates=rates, cpu=cpu))
+            save(path, dict(rates=rates, cpu=cpu, fused=fused))
         else:
             source = 'cached'
+            _restore_fusion(d,fused)
         if window:
             d.calibrating=False
             return tuned(d, source, window, rates)

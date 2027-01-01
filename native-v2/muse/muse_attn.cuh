@@ -177,6 +177,14 @@ __global__ void fused_swiglu_quant(const float *gate, const float *up,
 // Supports BOTH flat SWA ring (`swa_ring > 0`) AND 4K-token paged Global KV (`swa_ring == 0`).
 // ============================================================================
 
+// Tree verification packs the anchor and a 3-token chain into rows 0..3.
+// Rows 4..7 have depths 1,1,2,3. The 16-row variant adds 3,3,2 leaves.
+__host__ __device__ inline int leaf_depth(int row) {
+    return row < 8 ? (row < 6 ? 1 : row-4) : (row < 11 ? 1 : row < 14 ? 2 : 3);
+}
+__device__ __forceinline__ int verify_depth(const int *state, int row) {
+    return state[1] && row >= 4 ? leaf_depth(row) : row;
+}
 __global__ void qk_norm_rope_store_target(float *q, const float *k_in, const float *v_in,
                                           const float *q_norm_w, const float *k_norm_w,
                                           half *k_swa, half *v_swa,
@@ -189,7 +197,7 @@ __global__ void qk_norm_rope_store_target(float *q, const float *k_in, const flo
     int h = blockIdx.x;
     int t = blockIdx.y;
     int lane = threadIdx.x;
-    int pos = (*d_pos) + t;
+    int pos = (*d_pos) + verify_depth(d_pos, t);
 
     if (h < n_head) {
         float *qh = q + size_t(t) * P + h * 128;
@@ -235,6 +243,7 @@ __global__ void qk_norm_rope_store_target(float *q, const float *k_in, const flo
             float r2 = v2 * c1 - v3 * s1, r3 = v2 * s1 + v3 * c1;
             v0 = r0; v1 = r1; v2 = r2; v3 = r3;
         }
+        pos = *d_pos + t; // storage slot, independent of RoPE position
         if (swa_ring > 0) {
             size_t off = (size_t(pos % swa_ring) * n_head_kv + kh) * 128;
             half *kd = k_swa + off;
@@ -337,7 +346,7 @@ __global__ void gqa16_flash_split(const float *q,
     const int wid = tid >> 5;
     const int lane = tid & 31;
 
-    const int pos = (*d_pos) + t;
+    const int pos = (*d_pos) + verify_depth(d_pos, t);
     const int p_start = (n_swa > 0 && pos >= n_swa) ? (pos - n_swa + 1) : 0;
     const int total_k = pos - p_start + 1;
     const int chunk = (total_k + n_splits - 1) / n_splits;
@@ -377,6 +386,7 @@ __global__ void gqa16_flash_split(const float *q,
         int n_cur = min(TILE_K, k_end - p0);
         if (ld_r < n_cur) {
             int p = p0 + ld_r;
+            if (p == pos) p = *d_pos + t;
             if (swa_ring > 0) {
                 size_t off = (size_t(p % swa_ring) * 2 + kv) * 128 + ld_c;
                 *reinterpret_cast<uint4 *>(&sh_k[ld_r][ld_c]) = __ldg(reinterpret_cast<const uint4 *>(k_swa + off));
@@ -413,8 +423,9 @@ __global__ void gqa16_flash_split(const float *q,
             float v3 = __half2float(sh_v[r][3 * 32 + lane]);
 
             float nm0 = fmaxf(m0, s0);
-            float alpha0 = expf(m0 - nm0);
-            float w0 = expf(s0 - nm0);
+            float e0 = expf(-fabsf(m0-s0));
+                float alpha0 = (m0 >= s0) ? 1.f : e0;
+                float w0 = (s0 >= m0) ? 1.f : e0;
             l0 = l0 * alpha0 + w0;
             o0[0] = fmaf(w0, v0, o0[0] * alpha0);
             o0[1] = fmaf(w0, v1, o0[1] * alpha0);
@@ -423,8 +434,9 @@ __global__ void gqa16_flash_split(const float *q,
             m0 = nm0;
 
             float nm1 = fmaxf(m1, s1);
-            float alpha1 = expf(m1 - nm1);
-            float w1 = expf(s1 - nm1);
+            float e1 = expf(-fabsf(m1-s1));
+                float alpha1 = (m1 >= s1) ? 1.f : e1;
+                float w1 = (s1 >= m1) ? 1.f : e1;
             l1 = l1 * alpha1 + w1;
             o1[0] = fmaf(w1, v0, o1[0] * alpha1);
             o1[1] = fmaf(w1, v1, o1[1] * alpha1);
@@ -482,6 +494,7 @@ __global__ void gqa16_reduce_gate_quant(const float *split_out, const float *spl
 // Grid: ((rows+7)/8, 8 head-pairs, 2 kv-heads), Block: 256 threads (8 warps).
 // ============================================================================
 
+template<int QT=8>
 __global__ void gqa16_flash_prefill(const float *q, const float *gate,
                                     const half *k_swa, const half *v_swa,
                                     half *const *k_pages, half *const *v_pages,
@@ -490,11 +503,11 @@ __global__ void gqa16_flash_prefill(const float *q, const float *gate,
                                     float *out_fp, Act *out_q,
                                     const int *d_pos, int rows, int n_swa, int swa_ring,
                                     int global_q8, float kq_scale, int write_fp) {
-    constexpr int TILE_K = 32;
+    constexpr int TILE_K = 4*QT;
     __shared__ alignas(16) half sh_k[TILE_K][128];
     __shared__ alignas(16) half sh_v[TILE_K][128];
 
-    const int q_base = blockIdx.x * 8;
+    const int q_base = blockIdx.x * QT;
     const int h_pair = blockIdx.y; // 0..7
     const int kv = blockIdx.z;     // 0..1
     const int tid = threadIdx.x;
@@ -511,7 +524,7 @@ __global__ void gqa16_flash_prefill(const float *q, const float *gate,
     const int p_start_t = (n_swa > 0 && pos_t >= n_swa) ? (pos_t - n_swa + 1) : 0;
 
     const int tile_k_min = (n_swa > 0 && pos0 + q_base >= n_swa) ? (pos0 + q_base - n_swa + 1) : 0;
-    const int tile_k_max = pos0 + min(rows, q_base + 8);
+    const int tile_k_max = pos0 + min(rows, q_base + QT);
 
     float q0[4] = {}, q1[4] = {};
     if (valid_t) {
@@ -568,6 +581,9 @@ __global__ void gqa16_flash_prefill(const float *q, const float *gate,
         if (valid_t && p0 <= pos_t && p0 + n_cur > p_start_t) {
             const int r_beg = max(0, p_start_t - p0);
             const int r_end = min(n_cur, pos_t - p0 + 1);
+            // Unroll across independent keys so the warp reductions can overlap.
+            // Keep the online softmax recurrence in original causal order.
+#pragma unroll 4
             for (int r = r_beg; r < r_end; ++r) {
                 float k0 = __half2float(sh_k[r][0 * 32 + lane]);
                 float k1 = __half2float(sh_k[r][1 * 32 + lane]);
@@ -583,8 +599,9 @@ __global__ void gqa16_flash_prefill(const float *q, const float *gate,
                 float v3 = __half2float(sh_v[r][3 * 32 + lane]);
 
                 float nm0 = fmaxf(m0, s0);
-                float alpha0 = expf(m0 - nm0);
-                float w0 = expf(s0 - nm0);
+                float e0 = expf(-fabsf(m0-s0));
+                float alpha0 = (m0 >= s0) ? 1.f : e0;
+                float w0 = (s0 >= m0) ? 1.f : e0;
                 l0 = l0 * alpha0 + w0;
                 o0[0] = fmaf(w0, v0, o0[0] * alpha0);
                 o0[1] = fmaf(w0, v1, o0[1] * alpha0);
@@ -593,8 +610,9 @@ __global__ void gqa16_flash_prefill(const float *q, const float *gate,
                 m0 = nm0;
 
                 float nm1 = fmaxf(m1, s1);
-                float alpha1 = expf(m1 - nm1);
-                float w1 = expf(s1 - nm1);
+                float e1 = expf(-fabsf(m1-s1));
+                float alpha1 = (m1 >= s1) ? 1.f : e1;
+                float w1 = (s1 >= m1) ? 1.f : e1;
                 l1 = l1 * alpha1 + w1;
                 o1[0] = fmaf(w1, v0, o1[0] * alpha1);
                 o1[1] = fmaf(w1, v1, o1[1] * alpha1);

@@ -51,6 +51,47 @@ class Race(unittest.TestCase):
                         self.assertFalse(getattr(d,'calibrating',False))
                     self.assertEqual(m.call_count, 5)
 
+    def test_fused_gate_and_cache(self):
+        import os
+        def switch(d,flag):
+            d.fusing=flag
+            return True
+        with patch.dict(os.environ,{'WIZZA_NEMO_FUSE_XXS':'auto'}),patch.object(Trial,'set_fused',switch,create=True):
+            for rate,exact,enabled in [(101,True,False),(110,False,False),(108,True,True)]:
+                self.profile.write_text('invalid cache')
+                def probe(d,window):
+                    if getattr(d,'fusing',False):
+                        return ([[1,2]] if exact else [[1,3]]),rate
+                    return [[1,2]],100 if window==2 else 70
+                with patch.object(tune,'measure',side_effect=probe) as measured:
+                    for source in ('measured','cached'):
+                        d,result=tune.select(self.cfg,65536)
+                        self.assertEqual(result['source'],source)
+                        self.assertEqual(result['fused']['selected'],enabled)
+                        self.assertEqual(getattr(d,'fusing',False),enabled)
+                    self.assertEqual(measured.call_count,8 if enabled else 6)
+
+    def test_transient_fused_win(self):
+        def switch(d,flag):
+            d.fusing=flag
+            return True
+        for rate,token,expected in [(100,1,False),(114,2,False),(114,1,True)]:
+            self.profile.unlink(missing_ok=True)
+            attempts=iter([(1,110),(token,rate)])
+            def probe(d,window):
+                if getattr(d,'fusing',False):
+                    tok,speed=next(attempts)
+                    return [[tok]],speed
+                return [[1]],100 if window==2 else 70
+            with patch.dict(tune.os.environ,{'WIZZA_NEMO_FUSE_XXS':'auto'}),patch.object(Trial,'set_fused',switch,create=True),patch.object(tune,'measure',side_effect=probe) as m:
+                for source in ('measured','cached'):
+                    obj,result=tune.select(self.cfg,65536)
+                    self.assertEqual(result['source'],source)
+                    self.assertEqual(result['fused']['selected'],expected)
+                    self.assertEqual(getattr(obj,'fusing',False),expected)
+                    self.assertEqual(result['rates']['2'],round(2*110*114/224,3) if expected else 100)
+                self.assertEqual(m.call_count,8)
+
     def test_same_pin_budget_across_trials(self):
         budgets = []
         def probe(d, window):
@@ -106,6 +147,60 @@ class Race(unittest.TestCase):
                     self.assertEqual(source,result['source'])
                     self.assertEqual(d.cpu_workers,8 if selected else 0)
                     self.assertEqual(result['cpu']['0']['exact'],token==1)
+
+
+    def test_layer_masks_roundtrip(self):
+        class LayerTrial(Trial):
+            lib=type('Lib',(),{'nc_fusion_plan':True})
+            active=False
+            def fusion_plan(self,masks=None):
+                self.restored=masks is not None
+                self.mask=masks if masks is not None else [0,6]*20
+                return self.mask
+            def set_fused(self,on):
+                self.active=on
+                return True
+        def probe(d,w):
+            return [[9,8]],(117 if d.active else (100 if w==2 else 62))
+        with patch.object(tune,'Decoder',LayerTrial),patch.object(tune,'measure',side_effect=probe) as measured:
+            d,m=tune.select(self.cfg,65536)
+            self.assertEqual(m['fused']['widths'],[0,20,20,0,0,0,0,0])
+            self.assertTrue(d.active)
+            again,meta=tune.select(self.cfg,65536)
+            self.assertEqual(meta['source'],'cached')
+            self.assertTrue(again.active and again.restored)
+            self.assertEqual(d.mask,again.mask)
+            self.assertEqual(measured.call_count,8)
+
+    def test_bad_layer_plan(self):
+        trial=dict(selected=True,arm='2',base=100,control=100,exact=True,faster=110,recheck=110)
+        for mask in ([],[0]*40,[1]*41,[256]*40,[True]*40,[-1]*40):
+            with self.assertRaises(ValueError):
+                tune._validate_fusion(dict(trial,mask=mask),2,{'2':110})
+        tune._validate_fusion(dict(trial,mask=[7]*40),2,{'2':110})
+
+    def test_direct_plan(self):
+        class ScalarTrial(Trial):
+            lib=type('Lib',(),{'nc_fusion_plan':True,'nc_reset':lambda p:0})
+            p=1
+            active=False
+            def check(self,status):return status
+            def fusion_plan(self,masks=None):
+                return masks if masks is not None else [1]*40
+            def set_fused(self,on):
+                self.active=on
+                return True
+        def probe(d,w):
+            assert w==0
+            return [[1,3]],110 if d.active else 100
+        cfg=dict(self.cfg,nemo_draft=None)
+        with patch.object(tune,'Decoder',ScalarTrial),patch.object(tune,'measure',side_effect=probe) as measured:
+            for _ in range(2):
+                d,m=tune.select(cfg,65536)
+                self.assertTrue(d.active)
+                self.assertEqual(m['rates']['0'],110)
+                self.assertEqual(m['fused']['mask'],[1]*40)
+            self.assertEqual(measured.call_count,4)
 
     def test_override(self):
         for draft in (None, 'pack'):

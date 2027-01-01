@@ -476,7 +476,14 @@ __device__ __forceinline__ float decode_elem_256(const W &w, int row_id, int i) 
     return coefficient(w.type, row + size_t(i / bw) * bs, i % bw, bw);
 }
 
-__global__ void dflash2_selector_score(W w_prev, W w_next,
+// Each candidate is shared by all sixteen predecessor blocks. Read and
+// decode its mapped weight once into idle FFN workspace before the walk.
+__global__ void gather_selector_next(W w, const int *ids, float *rows) {
+    int i = blockIdx.x;
+    rows[i*256+threadIdx.x] = decode_elem_256(w, ids[i], threadIdx.x);
+}
+
+__global__ void dflash2_selector_score(W w_prev, const float *next_rows,
                                        const float *gate, const int *cand_ids, const float *unary,
                                        const int *d_anchor, float *scores, int n_draft) {
     // blockIdx.x = r in [0..n_draft-1], blockIdx.y = p in [0..15] (predecessor index)
@@ -496,8 +503,7 @@ __global__ void dflash2_selector_score(W w_prev, W w_next,
 
     float *dst = scores + (size_t(r) * 16 + p) * 16;
     for (int k = 0; k < 16; ++k) {
-        int next_id = cand_ids[r * 16 + k];
-        float prod = decode_elem_256(w_next, next_id, tid) * cond;
+        float prod = next_rows[(r * 16 + k) * 256 + tid] * cond;
         float ws = sum(prod);
         if (!lane) sh_sum[wid] = ws;
         __syncthreads();

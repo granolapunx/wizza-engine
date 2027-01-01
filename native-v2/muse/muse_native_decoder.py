@@ -581,6 +581,79 @@ class AdaptiveDraftWindow:
                 self.slow_streak = 0
 
 
+class DensePolicy:
+    """Probe equal-width costs on this model, device and request. Target stays full."""
+    def __init__(self, mode, tc, spilled, ctx):
+        self.mode = mode
+        self.auto = mode == 'auto'
+        self.tree = mode in ('tree','both') or (self.auto and tc and not spilled and ctx < 1536)
+        self.short = mode in ('short','both') or (self.auto and not spilled and ctx < 8192)
+        self.wide = False
+        self.wide_batches = 0
+        self.trials = [[0,0,0.] for _ in range(6)]
+        self.active = 0
+        self.short_rounds = 0
+        self.rescues = 0
+        self.branches = 0
+
+    @staticmethod
+    def tiles(tokens, vocab):
+        # Contiguous low IDs plus recent prompt and sampled output blocks.
+        # Preserve complete striped tiles. Never duplicate vocabulary IDs.
+        blocks = dict.fromkeys(range(1536))
+        for t in reversed(tokens[-4096:]):
+            if 0 <= t < vocab:
+                blocks[int(t)//32] = None
+                if len(blocks) == 2048:
+                    break
+        for tile in range(1536, vocab//32):
+            if len(blocks) == 2048:
+                break
+            blocks[tile] = None
+        return np.array(sorted(blocks),dtype=np.int32)
+
+    def plan(self, width, pos):
+        if not self.auto:
+            return int(self.short) | (2 if self.tree and width==3 else 0)
+        # Compare on the same width only. Sample each arm, require an actual win.
+        allowed = [0]
+        if self.short: allowed.append(1)
+        if self.tree and pos < 2048: allowed.append(2)
+        if self.tree and pos < 2048 and self.short:
+            allowed.append(3)
+        if self.tree and self.wide and pos < 2048:
+            allowed.append(4)
+            if self.short:
+                allowed.append(5)
+        if width != 3 or pos >= 8192:
+            return 0
+        for i in allowed:
+            if self.trials[i][0] < 8:
+                return i
+        def cost(i):
+            count,tokens,elapsed = self.trials[i]
+            return elapsed / max(1,tokens) * (1.04 if i else 1.)
+        return min(allowed,key=cost)
+
+    def observe(self, width, count, elapsed):
+        if width == 3:
+            record = self.trials[self.active]
+            record[0] += 1
+            record[1] += count
+            record[2] += elapsed
+
+    depths = (1, 1, 2, 3, 1, 1, 1, 2, 2, 2, 3, 3)
+
+    @classmethod
+    def leaves(cls, proposed, qs, wide):
+        # Each leaf extends the original accepted prefix, never another leaf.
+        ranked = []
+        for i in range(3):
+            ids, probs = qs[i]
+            ranked.append([int(ids[k]) for k in np.argsort(probs) if ids[k] != proposed[i]])
+        return [ranked[d-1].pop() for d in cls.depths[:12 if wide else 4]]
+
+
 class MuseDecoder:
     """In-process standalone 100% Wizza CUDA decoder for Muse Glimmer 1.5 30B + DFlash2."""
 
@@ -770,6 +843,20 @@ class MuseDecoder:
         self.vram_bytes = int(info[3])
         self.has_tc = bool(L.ms_has_tc(self.p)) if hasattr(L, "ms_has_tc") else False
         self.pacer = AdaptiveDraftWindow(self.max_draft, fixed=self.draft_window, has_tc=self.has_tc)
+        self.tiles = 0
+        if hasattr(L, 'ms_dense_tiles'):
+            L.ms_dense_tiles.argtypes = [ptr]
+            self.tiles = L.ms_dense_tiles(self.p)
+        if hasattr(L, "ms_dense_batch"):
+            L.ms_dense_batch.argtypes = [ptr]
+            self.max_batch = L.ms_dense_batch(self.p)
+        self.dense = DensePolicy("off",False,False,0)
+        self.dense_api = all(hasattr(L, name) for name in
+                             ("ms_dense_plan","ms_dense_leaf","ms_dense_verify"))
+        if self.dense_api:
+            L.ms_dense_plan.argtypes = [ptr, ptr, c.c_int]
+            L.ms_dense_leaf.argtypes = [ptr, c.c_int]
+            L.ms_dense_verify.argtypes = [ptr, c.c_int, c.c_int]
         self.boot_s = time.perf_counter() - t0
 
         # Reusable host buffers
@@ -958,6 +1045,15 @@ class MuseDecoder:
         self.prefill_batches = 0
         self.finish = "length"
         self.ttft = 0.0
+        mode = self._env("WIZZA_MUSE_DENSE","auto").lower()
+        if not self.dense_api or not self.has_draft or not probabilistic_draft or not self.has_propose_walk:
+            mode = 'off'
+        self.dense = DensePolicy(mode, self.has_tc, self.spilled_layers, len(ids))
+        self.dense.short &= self.n_vocab > 65536
+        self.dense.wide = self.dense.tree and hasattr(self.lib, "ms_dense_max_tree") and self.lib.ms_dense_max_tree() == 16
+        compact = False
+        if self.dense_api and self.has_draft:
+            self.check(self.lib.ms_dense_plan(self.p,None,0))
         self.pacer.reset()
         self.current_window = self.pacer.width
 
@@ -1008,7 +1104,7 @@ class MuseDecoder:
             rem = n_pre - j
             # Pick largest captured power-of-2 batch chunk that fits
             chunk = 1
-            for cand in (64, 32, 16, 8, 4, 2):
+            for cand in (128, 64, 32, 16, 8, 4, 2):
                 if cand <= self.max_batch and cand <= rem:
                     chunk = cand
                     break
@@ -1282,6 +1378,18 @@ class MuseDecoder:
             t_round = time.perf_counter()
             n_draft = min(self.pacer.width, self.max_draft, room - 1)
             self.current_window = n_draft
+            arm = self.dense.plan(n_draft, n_prompt + len(out))
+            if room < (16 if arm & 4 else 8): arm = 0
+            if compact != bool(arm & 1):
+                tiles = DensePolicy.tiles(ids[-4096:]+out[-4096:],self.n_vocab) if arm & 1 else None
+                compact = bool(self.check(self.lib.ms_dense_plan(
+                    self.p,tiles.ctypes.data if tiles is not None else None,
+                    len(tiles) if tiles is not None else 0)))
+                if (arm & 1) and not compact:
+                    self.dense.short = False
+                    arm &= ~1
+            self.dense.active = arm
+            self.dense.short_rounds += int(compact)
             if self.has_propose_walk and hasattr(self.exec_lib, "ms_propose_walk"):
                 if probabilistic_draft:
                     u_rand = draft_rng.random(n_draft, dtype=np.float32)
@@ -1309,9 +1417,16 @@ class MuseDecoder:
                 proposed, draft_qs = self._walk_dflash2_lattice(n_draft, temp, probabilistic_draft, draft_rng)
             self.offered += n_draft
 
-            rows = n_draft + 1
-            batch_in = (c.c_int * rows)(tok, *proposed)
-            self.check(self.exec_lib.ms_batch(self.exec_ctx, batch_in, rows, 1, self._winners, None))
+            leaves = DensePolicy.leaves(proposed, draft_qs, arm & 4) if arm & 6 and draft_qs else []
+            self.dense.wide_batches += int(len(leaves) == 12)
+            rows = n_draft + 1 + len(leaves)
+            batch_in = (c.c_int * rows)(tok, *proposed, *leaves)
+            defer = self.dense_api and use_gpu_filter and mode != "off"
+            if leaves or defer:
+                self.check(self.lib.ms_dense_verify(self.p,int(bool(leaves)),int(defer)))
+            self.dense.branches += int(bool(leaves))
+            self.check(self.exec_lib.ms_batch(self.exec_ctx, batch_in, rows, 1,
+                                              self._winners, None))
             self.verify_batches += 1
 
             if use_gpu_filter:
@@ -1421,14 +1536,35 @@ class MuseDecoder:
                     if bonus in eos_set:
                         hit_stop = True
 
+            # First sample the usual exact residual. If it has an evaluated
+            # sibling, sample ONE bonus from that target row, never from draft q.
+            if leaves and not hit_stop and round_accepted < n_draft:
+                depth = round_accepted + 1
+                for j,leaf in enumerate(leaves):
+                    if DensePolicy.depths[j] != depth or leaf != round_tokens[-1]:
+                        continue
+                    slot = 4+j
+                    hist = (out + round_tokens)[-repeat_n:] if penalties else []
+                    ids2, prob2 = self._sample_single_row(
+                        slot,rows,temp=temp,top_k=top_k,top_p=top_p,min_p=min_p,
+                        use_gpu_filter=use_gpu_filter,penalties=penalties,history=hist,
+                        rep_pen=rep_pen,freq_pen=freq_pen,pres_pen=pres_pen,rng=rng)
+                    bonus = int(rng.choice(ids2,p=prob2))
+                    self.check(self.lib.ms_dense_leaf(self.p,slot))
+                    self.dense.rescues += 1
+                    round_tokens.append(bonus)
+                    hit_stop = bonus in eos_set
+                    break
             # Commit accepted prefix (+ 1 for anchor!) into target & draft KV
             n_commit = len(round_tokens)
             self.check(self.exec_lib.ms_commit(self.exec_ctx, n_commit))
             committed.append(tok)
             if n_commit > 1:
-                committed.extend(proposed[:n_commit - 1])
+                committed.extend(round_tokens[:-1])
             self.accepted += round_accepted
-            self.pacer.observe(n_draft, round_accepted, time.perf_counter() - t_round)
+            elapsed = time.perf_counter() - t_round
+            self.dense.observe(n_draft, n_commit, elapsed)
+            self.pacer.observe(n_draft, round_accepted, elapsed)
 
             for emitted in round_tokens:
                 if emitted in eos_set:

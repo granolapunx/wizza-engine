@@ -112,6 +112,8 @@ def console_plan(cfg, report) -> list[str]:
     if not gpu:
         return format_autotune_lines(report)
     prefill = "ub=" + option(cfg["args"], "-ub") if "-ub" in cfg["args"] else report.prefill_chunk
+    if cfg.get("engine_kind") == "muse_native":
+        prefill = "Auto (selected at load)"
     lines = [
         f"[wizza] AUTOTUNE  {gpu.name} · SM{gpu.cc}  |  VRAM {gpu.vram_total_gib:.1f} GiB",
         f"[wizza] AUTOTUNE  {hw.cpu_brand} ({hw.logical_cores}T)  |  RAM {hw.ram_total_gib:.1f} GiB ({hw.ram_avail_gib:.1f} GiB free)",

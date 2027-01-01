@@ -1,5 +1,8 @@
 bool draft = false;
 half *dkv[5]{};
+byte_t *dkv4_q8 = nullptr, *dkv4_cold = nullptr;
+bool mixed_draft = false;
+bool kv_q8 = false;
 float *taps = nullptr;
 int *candidates = nullptr, *draft_map = nullptr;
 cudaGraphExec_t drafter[MAX_DRAFT]{}, commits[B]{};
@@ -8,6 +11,7 @@ int capacity(int i) { return i == 4 ? ctx : 4096; }
 void inject_prefix(int n) {
     int saved=lanes;
     lanes=n;
+    if(mtp_prev) mtp_projection(false);
     last=nullptr;
     prefix="d.";
     auto x=tmp, enc=x+n*P, kv=enc+n*P;
@@ -32,7 +36,9 @@ void inject_prefix(int n) {
         else if(n==6) project_draft_kv_m<6><<<dim3(128,10),256,0,stream>>>(matrices,quantbuf,kv);
         else if(n==7) project_draft_kv_m<7><<<dim3(128,10),256,0,stream>>>(matrices,quantbuf,kv);
         else if(n==8) project_draft_kv_m<8><<<dim3(128,10),256,0,stream>>>(matrices,quantbuf,kv);
-        else {
+        else if(has_tc && n>=16) {
+            project_draft_kv_tc<16><<<dim3(32,10,(n+15)/16),128,0,stream>>>(matrices,quantbuf,kv,n);
+        } else {
             for(int t0=0;t0<n;t0+=8) {
                 int cur=min(8,n-t0);
                 if(cur==8) project_draft_kv_m<8><<<dim3(128,10),256,0,stream>>>(matrices,quantbuf+t0*2048,kv+t0*P);
@@ -49,7 +55,10 @@ void inject_prefix(int n) {
             mm("attn_v",enc,k+1024);
         }
         dn<<<grid(8),128,0,stream>>>(k,f("attn_k_norm.weight"),step,0,i<4);
-        inject_kv<<<grid(8),256,0,stream>>>(dkv[i],capacity(i),step,k,k+1024);
+        if (i == 4 && kv_q8 && dkv4_q8)
+            inject_kv_q8<<<grid(32),32,0,stream>>>(dkv4_q8,dkv4_cold,mixed_draft ? DKV_RECENT : capacity(i),step,k,k+1024);
+        else
+            inject_kv<<<grid(8),256,0,stream>>>(dkv[i],capacity(i),step,k,k+1024);
     }
     last=nullptr;
     lanes=saved;
@@ -88,7 +97,12 @@ void draft_graph(int window) {
                 last = need_q ? y : nullptr;
                 dn<<<grid(24),128,0,stream>>>(q,f("attn_q_norm.weight"),step,1,l<4);
                 dn<<<grid(8),128,0,stream>>>(k,f("attn_k_norm.weight"),step,1,l<4);
-                df_attention<<<dim3(24,span),256,0,stream>>>(dkv[l],capacity(l),step,q,k,v,a,l<4);
+                if (l == 4 && mixed_draft)
+                    df_attention_q8<true><<<dim3(24,span),256,0,stream>>>(dkv4_q8,dkv4_cold,capacity(l),step,q,k,v,a,false);
+                else if (l == 4 && kv_q8 && dkv4_q8)
+                    df_attention_q8<false><<<dim3(24,span),256,0,stream>>>(dkv4_q8,nullptr,capacity(l),step,q,k,v,a,false);
+                else
+                    df_attention<<<dim3(24,span),256,0,stream>>>(dkv[l],capacity(l),step,q,k,v,a,l<4);
                 mm("attn_output",a,o);
             } else {
                 bool need_q = uses_act(wt("ffn_up.weight")) || uses_act(wt("ffn_gate.weight"));
@@ -116,6 +130,7 @@ void draft_graph(int window) {
     last=nullptr;
     prefix="d.";
     norm<<<grid(1),256,0,stream>>>(x+P,nullptr,f("output_norm.weight"),normalized,E,1e-6f);
+    if(hints) hint_signature<<<1,32,0,stream>>>(hints,normalized,candidates);
     mm("selector_hidden",normalized,y);
     prefix="";
     float *logits=T(4);

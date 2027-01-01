@@ -4,6 +4,7 @@ across Windows and Linux.
 """
 import os
 from pathlib import Path
+import platform
 import shutil
 import subprocess
 import sys
@@ -78,16 +79,40 @@ probe = "--test" in sys.argv
 if probe:
     flags.append("-DWIZZA_NEMO_TEST")
 
-print(f"[wizza-nano] Building {'probe' if probe else 'nemo'} | SMs={targets} (+PTX {ptx_sm}) -> {dest}", flush=True)
+host_x86 = platform.machine().lower() in ("x86_64", "amd64", "x64")
+use_vnni = host_x86
+if use_vnni:
+    flags.append("-DWIZZA_NEMO_HAVE_VNNI=1")
+
+print(f"[wizza-nano] Building {'probe' if probe else 'nemo'} | SMs={targets} (+PTX {ptx_sm}) | vnni={use_vnni} -> {dest}", flush=True)
 with tempfile.TemporaryDirectory(prefix="wizza-nemo-") as td:
     temp = Path(td)
     name = ("probe" if probe else "nemo") + (".dll" if os.name == "nt" else ".so")
     obj = ("probe" if probe else "nemo") + (".obj" if os.name == "nt" else ".o")
     env = os.environ.copy()
     env["TMP"] = env["TEMP"] = str(temp)
+    objs = [obj]
+    if use_vnni:
+        vnni_obj = "nemo_vnni" + (".obj" if os.name == "nt" else ".o")
+        if os.name == "nt":
+            cl = shutil.which("cl") or "cl"
+            subprocess.run(
+                [cl, "/nologo", "/std:c++17", "/O2", "/MT", "/arch:AVX512", "/fp:precise",
+                 "/EHsc", "/utf-8", "/c", str(d / "nemo_cpu_vnni.cpp"), f"/Fo:{vnni_obj}"],
+                cwd=td, env=env, check=True,
+            )
+        else:
+            cxx = os.environ.get("CXX", "g++")
+            subprocess.run(
+                [cxx, "-std=c++17", "-O3", "-fPIC", "-ffp-contract=off",
+                 "-mavx512f", "-mavx512bw", "-mavx512vl", "-mavx512dq", "-mavx512vnni",
+                 "-mf16c", "-mfma", "-c", str(d / "nemo_cpu_vnni.cpp"), "-o", vnni_obj],
+                cwd=td, env=env, check=True,
+            )
+        objs.append(vnni_obj)
     # 2-step compile (-c with parallel threads) then link (--threads=1) avoids Windows nvlink _dlink.reg.c race.
     subprocess.run(flags + ["-c", str(d / "nemo.cu"), "-o", obj], cwd=td, env=env, check=True)
-    link_flags = [f for f in flags if not f.startswith("--threads=")] + ["--threads=1", "--shared", obj, "-o", name]
+    link_flags = [f for f in flags if not f.startswith("--threads=")] + ["--threads=1", "--shared"] + objs + ["-o", name]
     subprocess.run(link_flags, cwd=td, env=env, check=True)
     # Probe in a child so Windows releases the file before the atomic replace.
     subprocess.run(

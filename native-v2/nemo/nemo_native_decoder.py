@@ -56,6 +56,36 @@ def tokenizer(header,fields):
         def decode(self,ids):
             return b''.join(self.piece(i) for i in ids).decode('utf8','replace')
     return BPE(),vocab
+def load_mtp(path,identity,context):
+    """Only the Wizza NextN Q4 sidecar. The shared head belongs to the target."""
+    path=Path(path).resolve(strict=True)
+    meta,raw,_,_=pack.scan(path)
+    if (meta.get('general.architecture')!='nemochonk' or meta.get('tokenizer_sha256')!=identity
+            or meta.get('nemochonk.nextn_predict_layers')!=1 or meta.get('nemochonk.context_length',0)<context):
+        raise ValueError('MTP architecture, tokenizer or context mismatch')
+    expected={}
+    for key in ('nextn.hnorm','nextn.enorm','nextn.shared_head_norm','ffn_norm','ffn_pre_exp_norm','attn_norm'):
+        expected[key+'.weight']=([3072],0)
+    for key in ('indexer.k_norm','indexer.q_norm'):
+        for suffix in ('.weight','.bias'):expected[key+suffix]=([128 if 'k_norm' in key else 3072],0)
+    for key,n,m in [('nextn.eh_proj',6144,3072),('attn_q',3072,4096),('attn_k',3072,256),
+                    ('attn_v',3072,256),('attn_output',4096,3072),('indexer.attn_k',3072,128),
+                    ('indexer.attn_q_b',3072,512),('ffn_latent_down',3072,768),('ffn_latent_up',768,3072),
+                    ('ffn_up_shexp',3072,4096),('ffn_down_shexp',4096,3072)]:
+        expected[key+'.weight']=([n,m],8)
+    expected.update({'ffn_routed_norm.weight':([768],0),'indexer.proj.weight':([3072,4],0),
+                     'ffn_gate_inp.weight':([3072,512],0),'exp_probs_b.bias':([512],0),
+                     'ffn_up_exps.weight':([768,4096,512],39),'ffn_down_exps.weight':([4096,768,512],39)})
+    tensors={k[7:]:v for k,v in raw.items() if k.startswith('blk.40.')}
+    if tensors.keys()!=expected.keys():raise ValueError('Incomplete or unsupported NextN block')
+    size=path.stat().st_size
+    for key,w in tensors.items():
+        shape,ty=expected[key]
+        nbytes=math.prod(shape)*{0:128,8:34,39:17}[ty]//32
+        if (w['type']!=ty or w['shape']!=shape or w['bytes']!=nbytes or
+                not 0<=w['offset']<=size-nbytes):raise ValueError('Unsupported MTP tensor '+key)
+    return [(path,tensors)]
+
 def validate(parts,draft=False):
     layouts=json.loads((here/'layout.json').read_bytes())
     expected={}
@@ -122,6 +152,65 @@ def pack_offsets(folder,parts):
             raise ValueError('Stale Auto Pack entry '+name)
         pointers[name]=offset
     return pointers
+
+class NemoSuffixLookup:
+    """8-way chrono-ordered trigram suffix lookup for zero-draft-cost speculative bursts."""
+    def __init__(self, ways=8, min_match=3):
+        self.ways = ways
+        self.min_match = min_match
+        self.history = []
+        self.index = {}
+
+    def seed(self, ids):
+        self.history.clear()
+        self.index.clear()
+        for t in ids:
+            self.append(t)
+
+    def append(self, tok):
+        pos = len(self.history)
+        self.history.append(int(tok))
+        if pos >= 2:
+            key = (self.history[pos - 2], self.history[pos - 1], self.history[pos])
+            bucket = self.index.get(key)
+            if bucket is None:
+                self.index[key] = [pos]
+            else:
+                bucket.append(pos)
+                if len(bucket) > self.ways:
+                    del bucket[0]
+
+    def propose_after(self, tok, max_n):
+        if max_n < 2:
+            return []
+        h = self.history
+        n = len(h)
+        if n < 3:
+            return []
+        key = (h[n - 3], h[n - 2], int(tok))
+        if h[n - 1] != int(tok):
+            key = (h[n - 2], h[n - 1], int(tok))
+        bucket = self.index.get(key)
+        if not bucket:
+            return []
+        best = []
+        for end_pos in reversed(bucket):
+            start = end_pos + 1
+            if start >= n - 1:
+                continue
+            if self.min_match>3 and (start<self.min_match or h[start-self.min_match:start]!=h[-self.min_match:]):
+                continue
+            avail = min(max_n, n - start)
+            if avail < (4 if self.min_match>3 else 2):
+                continue
+            cand = h[start:start + avail]
+            if self.min_match>3 and best and cand[:3]!=best[:3]:return []
+            if len(cand) > len(best):
+                best = cand
+                if self.min_match<=3 and len(best) >= max_n:
+                    break
+        return best
+
 
 def _prepare_row(logits,history,penalty,freq,presence,k):
     # Each verifier row belongs to just one thread. Only the caller samples.
@@ -224,11 +313,27 @@ class Decoder:
             if context>meta['dflash.context_length']:raise ValueError('Draft context too short')
             drafts=[(file,weights)]
             validate(drafts,True)
+        sidecar=os.getenv("WIZZA_NEMO_MTP_Q4") if draft else None
+        self.mtp=bool(sidecar)
+        mtp_files=[]
+        if sidecar:
+            if not hasattr(L,'nc_mtp'):raise ValueError('Nemo DLL requires MTP support')
+            L.nc_mtp.argtypes=[c.c_void_p,c.c_int]
+            mtp_files=load_mtp(sidecar,identity,context)
         free=available_ram()
         if pin_budget is not None:
             free=min(free,pin_budget) if free is not None else pin_budget
         digest=json.loads((folder/'wizza_pack_meta.json').read_bytes())['directory_sha256']
         self.layout_path=root/'cache'/'nemo-layout'/f'{digest}-{context}.json'
+        self.stall_cache=os.getenv('WIZZA_NEMO_STALL_CACHE')=='1' and hasattr(L,'nc_joins')
+        if self.stall_cache:
+            self.layer_bytes=[0]*40
+            for _,ws in parts:
+                for key,weight in ws.items():
+                    if '_exps.weight' in key:
+                        i=int(key.split('.')[1])
+                        self.layer_bytes[i]+=weight['bytes']//weight['shape'][2]
+            self.layout_path=self.layout_path.with_suffix('.stall.json')
         self.priority=read_layout(self.layout_path)
         pair_types={name:t['type'] for _,ws in parts for name,t in ws.items() if '_exps.weight' in name}
         cpu_types={16,17,19,22,39}
@@ -253,6 +358,9 @@ class Decoder:
         L.nc_cache.argtypes=[ptr]
         L.nc_cache.restype=c.c_size_t
         L.nc_logits.argtypes=[ptr,ptr]
+        self.has_gpu_rank=hasattr(L,'nc_sample_rank') and hasattr(L,'nc_logits_row')
+        if self.has_gpu_rank:
+            L.nc_sample_rank.argtypes=[ptr,c.c_int,ptr,ptr]
         self.has_gpu_filter=hasattr(L,'nc_sample_filter') and hasattr(L,'nc_logits_row')
         if self.has_gpu_filter:
             L.nc_logits_row.argtypes=[ptr,c.c_int,c.c_int,ptr]
@@ -277,6 +385,13 @@ class Decoder:
         self.has_prefill_max=hasattr(L,'nc_prefill_max')
         if self.has_prefill_max:
             L.nc_prefill_max.argtypes=[ptr]
+        self.has_stream_prefill=hasattr(L,'nc_prefill') and hasattr(L,'nc_stream_prefill_max')
+        if self.has_stream_prefill:
+            L.nc_stream_prefill_max.argtypes=[ptr]
+            L.nc_prefill.argtypes=[ptr,ptr,c.c_int]
+        self.has_kv_q8=hasattr(L,'nc_kv_q8')
+        if self.has_kv_q8:
+            L.nc_kv_q8.argtypes=[ptr]
         self.has_verify_max=hasattr(L,'nc_verify_max')
         if self.has_verify_max:
             L.nc_verify_max.argtypes=[ptr]
@@ -312,7 +427,7 @@ class Decoder:
             L.nc_wait_policy.argtypes=[ptr,c.c_int]
             self.check(L.nc_wait_policy(self.p,int(self.wait_policy=='block')))
             self.check(L.nc_plan(self.p,context,minimum,int(bool(draft))))
-            for prefix,files in [('',parts),('d.',drafts)]:
+            for prefix,files in [('',parts),('d.',drafts),('m.',mtp_files)]:
                 for file,ws in files:
                     src=np.memmap(file,mode='r',dtype='u1')
                     for name,w in ws.items():
@@ -322,7 +437,7 @@ class Decoder:
                         if '_exps.weight' in name:
                             # Limit the live mapping to this tensor. The resident
                             # route copies it once and can release its view immediately.
-                            pos=experts[name]
+                            pos=w['offset'] if prefix=='m.' else experts[name]
                             if pos<0 or pos+b>src.size:raise ValueError('Invalid offset '+name)
                             buf,idx=np.memmap(file,mode='r',dtype='u1',offset=pos,shape=(b,)),0
                         else:
@@ -351,7 +466,15 @@ class Decoder:
                 if self.cpu_pairs: self.set_cpu(int(mode))
             self.width=L.nc_width(self.p)
             self.prefill_max=L.nc_prefill_max(self.p) if self.has_prefill_max else self.width
+            self.stream_prefill_max=L.nc_stream_prefill_max(self.p) if self.has_stream_prefill else 0
+            self.kv_q8=bool(L.nc_kv_q8(self.p)) if self.has_kv_q8 else False
+            self.mixed_draft=bool(draft and self.kv_q8 and context>=16384 and
+                                  hasattr(L,'nc_fused') and os.getenv('WIZZA_NEMO_DRAFT_KV')=='mixed')
             self.verify_max=L.nc_verify_max(self.p) if (draft and self.has_verify_max) else (min(4,self.width) if draft else 0)
+            if draft and self.max_draft>=8 and self.verify_max>=8:
+                self.confidence=True
+                self.adaptive=True
+                self.window=self.current_window=8
             if draft:self.worker_count=_worker_budget(max(self.width,self.verify_max))
             self.slots=L.nc_slots(self.p)
             self.io_readers=0
@@ -384,6 +507,29 @@ class Decoder:
             self.cpu_workers=self.check(self.lib.nc_cpu_mode(self.p,n))
         return self.cpu_workers
 
+    def fusion_plan(self, masks=None):
+        """Calibrate on populated expert banks or restore a gated 40-layer plan."""
+        if not hasattr(self.lib, 'nc_fusion_plan') or self.cpu_workers:
+            return None
+        restore=masks is not None
+        width=max(1,min(8,self.verify_max))
+        if restore and (not isinstance(masks,list) or len(masks)!=40 or
+                        any(type(m) is not int or not 0<=m<1<<width for m in masks)):
+            raise ValueError("Invalid per-layer fusion mask")
+        buf=(c.c_uint8*40)(*(masks or []))
+        samples=(c.c_float*(40*8*5))()
+        fn=self.lib.nc_fusion_plan
+        fn.argtypes=[c.c_void_p,c.POINTER(c.c_uint8),c.c_int,c.POINTER(c.c_float)]
+        selected=self.check(fn(self.p,buf,int(restore),samples))
+        if not restore:
+            self.fusion_samples=np.ctypeslib.as_array(samples).reshape(40,8,5).copy()
+        return list(buf) if selected else None
+
+    def set_fused(self,active):
+        if not hasattr(self.lib,'nc_fused'):return False
+        self.lib.nc_fused.argtypes=[c.c_void_p,c.c_int]
+        return bool(self.check(self.lib.nc_fused(self.p,int(active))))
+
     def save_layout(self):
         # Store only aggregate demand by layer. No prompts, token IDs or expert traces.
         if getattr(self,"calibrating",False) or not self.p or not self.cpu_supported or not hasattr(self,'width'):return
@@ -392,6 +538,20 @@ class Decoder:
         if max(buf[1::2])<1280:return
         weights=[round(10000*miss/max(1,total)) for miss,total in zip(buf[::2],buf[1::2])]
         if any(v<0 or v>10000 for v in weights):return
+        if getattr(self,'stall_cache',False):
+            joins=(c.c_double*80)()
+            self.lib.nc_joins.argtypes=[c.c_void_p,c.c_void_p]
+            if self.lib.nc_joins(self.p,joins)==1:
+                # Only reward demand that actually delays the main stream.
+                # Normalize per byte, require enough measured joins, and bound
+                # the adjustment to keep one noisy request from starving a layer.
+                ids=[i for i,b in enumerate(self.layer_bytes) if b and joins[40+i]>=64]
+                if ids:
+                    avg=sum(joins[i]/self.layer_bytes[i] for i in ids)/len(ids)
+                    if avg>0:
+                        for i in ids:
+                            ratio=joins[i]/self.layer_bytes[i]/avg
+                            weights[i]=min(10000,round(weights[i]*(.5+.5*max(.5,min(2.,ratio)))))
         if any(self.priority):
             weights=[(3*a+b+2)//4 for a,b in zip(self.priority,weights)]
         import tempfile
@@ -486,13 +646,23 @@ class Decoder:
         repeat_n=int(params.get('repeat_last_n',64)) if penalties else 64
         gpu_filter=(sampled and getattr(self,'has_gpu_filter',False) and not penalties and temp>0 and k!=1
                     and 0<minimum<=1 and (k<=0 or p>=1))
+        # With top-p enabled NumPy sorts the top-k by score before drawing.
+        # Preserve this order and its FP64 normalization. Request k+1 to
+        # detect cutoff ties. Unordered sampling uses the original CPU path.
+        # Sampling reads the decoder's scratch buffers. The optional
+        # runtime host dispatches forward/commit only and uses a different handle.
+        gpu_rank=(sampled and getattr(self,'has_gpu_rank',False) and not penalties
+                  and temp>0 and 1<k<32 and p<1 and not gpu_filter)
         jobs={}
-        parallel=self.worker_count and not gpu_filter and temp>0 and 1<k<262144 and repeat_n>0
+        parallel=self.worker_count and not gpu_filter and not gpu_rank and temp>0 and 1<k<262144 and repeat_n>0
         logits=np.empty(262144,dtype='f4')
         width=self.width
         verify_max=getattr(self,'verify_max',min(4,width)) if self.draft else 0
         vmax=max(4,verify_max) if self.draft else 4
-        batch_logits=np.empty((vmax,262144),dtype='f4') if sampled and not gpu_filter and self.draft else None
+        batch_logits=np.empty((vmax,262144),dtype='f4') if sampled and not gpu_filter and not gpu_rank and self.draft else None
+        if gpu_rank:
+            rank_ids=np.empty((vmax,32),dtype='i4')
+            rank_vals=np.empty((vmax,32),dtype='f4')
         if gpu_filter:
             sf_counts=np.empty(vmax,dtype='i4')
             sf_sums=np.empty(vmax,dtype='f4')
@@ -501,7 +671,24 @@ class Decoder:
         if self.draft and not 1<=self.window<=self.max_draft:
             raise ValueError('Unsupported draft window')
         proposal=(c.c_int*self.max_draft)()
-        from draft_pacing import DraftPacer
+        from draft_pacing import DraftPacer, WindowPolicy
+        policy=None
+        calibrating=getattr(self,'calibrating',False)
+        if (self.draft and self.confidence and self.window>=3 and verify_max>=3
+                and not calibrating and os.getenv('WIZZA_NEMO_COST_WINDOW')=='1'):
+            # Variable proposal geometry may alter sampled trajectories. Keep
+            # the measured confidence path until explicitly opted in.
+            policy=WindowPolicy(min(self.window,verify_max))
+        self.mtp_tried=self.mtp_matched=0
+        from_mtp=False
+        self.window_policy=policy
+        arm=0
+        cost=0.
+        def direct_step(token):
+            start_step=time.perf_counter() if policy else 0.
+            result=self.check(elib.nc_run(ectx,token,1))
+            if policy:policy.note_direct(time.perf_counter()-start_step)
+            return result
         pacer=DraftPacer() if self.draft and self.confidence and self.pacing else None
         self.draft_paused=0
         queued=[]
@@ -545,7 +732,16 @@ class Decoder:
         else:
             self._snap_tokens=[None,None]
             self.check(self.lib.nc_reset(self.p))
+        elib=getattr(self,'exec_lib',self.lib)
+        ectx=getattr(self,'exec_ctx',self.p)
         committed=list(ids[:j])
+        use_suffix=(self.draft and not getattr(self,'calibrating',False)
+                    and os.getenv('WIZZA_NEMO_SUFFIX_CHAIN','0').lower() in ('1','true','on','yes'))
+        strict_suffix=(self.draft and not calibrating and os.getenv('WIZZA_NEMO_SUFFIX_CHAIN',
+                       'strict' if policy else '0')=='strict')
+        suffix_lookup=NemoSuffixLookup(min_match=9 if strict_suffix else 3) if use_suffix or strict_suffix else None
+        if suffix_lookup is not None:
+            suffix_lookup.seed(ids)
         self.ttft=0.
         self.finish='length'
         while j<len(ids):
@@ -556,8 +752,26 @@ class Decoder:
                 if self._snap_tokens[0]!=ids[:j]:
                     self.check(self.lib.nc_snapshot(self.p,0))
                     self._snap_tokens[0]=list(ids[:j])
-            # Leave the final prompt token for the LM head. Never cross
-            # the sparse-attention transition inside a captured graph.
+            # Prefer layer-first expert-sorted streaming prefill for large segments.
+            # Leave the final prompt token for the LM head and never cross pos == 2048.
+            spmax=getattr(self,'stream_prefill_max',0)
+            if getattr(self,'has_stream_prefill',False) and spmax>=64:
+                rem=len(ids)-1-j
+                if j<2048:rem=min(rem,2048-j)
+                if rem>=64:
+                    pf_n=min(spmax,rem)
+                    chunk=ids[j:j+pf_n]
+                    batch=(c.c_int*pf_n)(*chunk)
+                    got=self.lib.nc_prefill(self.p,batch,pf_n)
+                    if got==pf_n:
+                        committed.extend(chunk)
+                        self.prefill_batches+=1
+                        j+=pf_n
+                        self.prefilled=j
+                        refresh()
+                        continue
+                    elif got<0:
+                        self.stream_prefill_max=0
             pmax=getattr(self,'prefill_max',width)
             chunk_n=1
             if pmax>1:
@@ -570,21 +784,24 @@ class Decoder:
             if chunk_n>1:
                 chunk=ids[j:j+chunk_n]
                 batch=(c.c_int*chunk_n)(*chunk)
-                self.check(self.exec_lib.nc_batch(self.exec_ctx,batch,chunk_n,0,None,None))
+                self.check(elib.nc_batch(ectx,batch,chunk_n,0,None,None))
                 committed.extend(chunk)
                 self.prefill_batches+=1
                 j+=chunk_n
             else:
-                tok=self.check(self.exec_lib.nc_run(self.exec_ctx,ids[j],int(j==len(ids)-1)))
+                tok=self.check(elib.nc_run(ectx,ids[j],int(j==len(ids)-1)))
                 committed.append(ids[j])
                 j+=1
             self.prefilled=j
             if j%32==0:refresh()
         refresh()
+        if policy:policy.last=self.hits,self.lookups
         verifying=False
         window=self.current_window=self.window
         blocks=matches=offered=0
         self.windows=[0]*(self.max_draft+1)
+        before_draft=0
+        from_suffix=False
         cursor=0
         while True:
             if cancel and cancel.is_set():
@@ -592,9 +809,25 @@ class Decoder:
                 break
             if verifying:
                 tok=winners[cursor]
-                if sampled and not gpu_filter:logits=batch_logits[cursor]
+                if sampled and not gpu_filter and not gpu_rank:logits=batch_logits[cursor]
             if sampled:
                 done_gpu=False
+                if gpu_rank:
+                    if not verifying:
+                        self.check(self.lib.nc_sample_rank(self.p,1,rank_ids.ctypes.data,rank_vals.ctypes.data))
+                    ri=cursor if verifying else 0
+                    vals=rank_vals[ri,:k+1]
+                    if np.isfinite(vals).all() and (vals[:-1]>vals[1:]).all():
+                        # Only the candidate search moved to the GPU.
+                        # Keep row consumption on the accepted prefix only.
+                        top=rank_ids[ri,:k].astype(np.intp)
+                        a=np.exp((vals[:k].astype(float)-float(vals[0]))/temp)
+                        a[(a.cumsum()-a)>=max(1e-8,p)*a.sum()]=0
+                        if minimum>0:a[a<min(1,minimum)]=0
+                        tok=int(rng.choice(top,p=a/a.sum()))
+                        done_gpu=True
+                    else:
+                        self.check(self.lib.nc_logits_row(self.p,rows if verifying else 1,ri,logits.ctypes.data))
                 if gpu_filter:
                     if not verifying:
                         self.check(self.lib.nc_sample_filter(
@@ -622,7 +855,7 @@ class Decoder:
                     else:
                         self.check(self.lib.nc_logits_row(self.p,rows if verifying else 1,r_idx,logits.ctypes.data))
                 if not done_gpu:
-                    if not verifying and not gpu_filter:
+                    if not verifying and not gpu_filter and not gpu_rank:
                         self.check(self.lib.nc_logits(self.p,logits.ctypes.data))
                     if verifying and cursor in jobs:
                         top=jobs.pop(cursor).result()
@@ -644,15 +877,22 @@ class Decoder:
             if not out:self.ttft=time.perf_counter()-start
             if verifying:
                 match=cursor<count and proposed[cursor]==tok
-                if match:self.accepted+=1
+                if match:
+                    self.accepted+=1
+                    if from_mtp:self.mtp_matched+=1
                 cursor+=1
                 # A mismatch commits only the inputs preceding it. A fully
                 # matched block also supplies one ordinary target bonus token.
                 if not match or cursor==rows:
-                    if pacer and (not match or not queued):
+                    if pacer and not from_suffix and (not match or not queued):
                         pacer.observe(n, self.accepted-before_draft)
+                    if policy:t0=time.perf_counter()
+                    self.check(elib.nc_commit(ectx,cursor))
+                    if policy:
+                        cost+=time.perf_counter()-t0
+                        if not match or not queued:
+                            policy.record(arm,self.accepted-before_draft,cost,from_suffix,cursor)
                     if not match:queued.clear()
-                    self.check(self.exec_lib.nc_commit(self.exec_ctx,cursor))
                     committed.extend(batch_inputs[:cursor])
                     verifying=False
                     if self.adaptive and not self.confidence and window<=3 and count==window:
@@ -674,13 +914,17 @@ class Decoder:
                 else:pending.clear()
             if tok==2:
                 if verifying:
-                    self.check(self.exec_lib.nc_commit(self.exec_ctx,cursor))
+                    self.check(elib.nc_commit(ectx,cursor))
                     committed.extend(batch_inputs[:cursor])
                     verifying=False
                 self.finish='stop'
                 break
             out.append(tok)
-            if len(out)%16==0:refresh()
+            if suffix_lookup is not None:
+                suffix_lookup.append(tok)
+            if len(out)%16==0:
+                refresh()
+                if policy:policy.cache(self.hits,self.lookups)
             yield tok
             if len(ids)+len(out)>=self.context or (limit is not None and len(out)>=limit):break
             if verifying:continue
@@ -690,26 +934,60 @@ class Decoder:
                 if limit is not None:room=min(room,limit-len(out))
                 if room<2:
                     committed.append(tok)
-                    tok=self.check(self.exec_lib.nc_run(self.exec_ctx,tok,1))
+                    tok=self.check(elib.nc_run(ectx,tok,1))
                     continue
                 if not queued:
-                    if pacer and not pacer.allow():
-                        self.draft_paused=pacer.paused
-                        committed.append(tok)
-                        tok=self.check(self.exec_lib.nc_run(self.exec_ctx,tok,1))
-                        continue
                     before_draft=self.accepted
-                    propose=self.exec_lib.nc_predict if self.confidence else self.exec_lib.nc_propose
-                    n=self.check(propose(self.exec_ctx,tok,proposal,min(window,room-1)))
-                    if self.confidence:self.current_window=n
-                    self.windows[n]+=1
-                    if not n:
-                        if pacer:pacer.observe(0,0)
-                        committed.append(tok)
-                        tok=self.check(self.exec_lib.nc_run(self.exec_ctx,tok,1))
-                        continue
-                    self.offered+=n
-                    queued=proposal[:n]
+                    from_suffix=from_mtp=False
+                    cost=0.
+                    if suffix_lookup is not None and verify_max>=2 and not (policy and policy.cooldown):
+                        suf=suffix_lookup.propose_after(tok,min(verify_max,room-1))
+                        if len(suf)>=2:
+                            n=len(suf)
+                            self.current_window=n
+                            self.windows[min(n,self.max_draft)]+=1
+                            self.offered+=n
+                            queued=list(suf)
+                            from_suffix=True
+                    if not queued:
+                        if pacer and not pacer.allow():
+                            self.draft_paused+=1
+                            committed.append(tok)
+                            tok=direct_step(tok)
+                            continue
+                        propose=elib.nc_predict if self.confidence else elib.nc_propose
+                        arm=policy.choose() if policy else window
+                        if not arm:
+                            self.draft_paused+=1
+                            committed.append(tok)
+                            tok=direct_step(tok)
+                            continue
+                        if policy:t0=time.perf_counter()
+                        n=self.check(propose(ectx,tok,proposal,min(arm,room-1)))
+                        if policy:cost=time.perf_counter()-t0
+                        if (not n and getattr(self,'mtp',False) and verify_max>=2 and not calibrating):
+                            # Always sample and verify using the original target. The sidecar
+                            # supplies one candidate only when the DFlash prefix is empty.
+                            proposal[0]=self.check(self.lib.nc_mtp(self.p,tok))
+                            if policy:cost=time.perf_counter()-t0
+                            from_mtp=True
+                            self.mtp_tried+=1
+                            n=1
+                        if self.confidence:self.current_window=n
+                        self.windows[n]+=1
+                        if not n:
+                            if pacer:pacer.observe(0,0)
+                            if policy:
+                                t0=time.perf_counter()
+                                committed.append(tok)
+                                tok=direct_step(tok)
+                                policy.record(arm,0,cost+time.perf_counter()-t0)
+                                continue
+                            committed.append(tok)
+                            tok=direct_step(tok)
+                            continue
+                        self.offered+=n
+                        queued=proposal[:n]
                 # Up to verify_max target rows (4 or 8) per single-pass transaction.
                 # Discard the unverified tail on the first mismatch.
                 vlim=verify_max if verify_max>=2 else 1
@@ -726,8 +1004,11 @@ class Decoder:
                     for job in jobs.values():
                         if not job.cancel():job.result()
                     jobs.clear()
-                    self.check(self.exec_lib.nc_batch(self.exec_ctx,inputs,rows,1,winners,
-                                                 batch_logits.ctypes.data if sampled and not gpu_filter else None))
+                    if policy:t0=time.perf_counter()
+                    self.check(elib.nc_batch(ectx,inputs,rows,1,winners,
+                                             batch_logits.ctypes.data if sampled and not gpu_filter and not gpu_rank else None))
+                    if gpu_rank:
+                        self.check(self.lib.nc_sample_rank(self.p,rows,rank_ids.ctypes.data,rank_vals.ctypes.data))
                     if gpu_filter:
                         self.check(self.lib.nc_sample_filter(
                             self.p,rows,temp,minimum,int(p<1),
@@ -741,13 +1022,14 @@ class Decoder:
                         for i in range(1,rows):
                             history=(out[-repeat_n:]+proposed[:i])[-repeat_n:] if penalties else None
                             jobs[i]=self.workers.submit(_prepare_row,batch_logits[i],history,penalty,freq,presence,k)
+                    if policy:cost+=time.perf_counter()-t0
                     self.verify_batches+=1
                     verifying=True
                     cursor=0
                     continue
                 pending=list(proposed[:count])
             committed.append(tok)
-            tok=self.check(self.exec_lib.nc_run(self.exec_ctx,tok,1))
+            tok=self.check(elib.nc_run(ectx,tok,1))
         if reuse and has_snap and self.finish!='cancelled' and not verifying and len(committed)>=16:
             if self.lib.nc_pos(self.p)==len(committed) and self._snap_tokens[1]!=committed:
                 self.check(self.lib.nc_snapshot(self.p,1))

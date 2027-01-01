@@ -96,6 +96,12 @@ class NativeMuse:
             if dec.spilled_layers:
                 spill_s += f" · {dec.spilled_layers} spilled"
             event("LOAD", f"Muse Glimmer · {dec.n_layer} layers{spill_s}")
+            if dec.dense_api:
+                register = ",".join(str(m) for m in (4,8,16,32,64,128) if dec.tiles & m)
+                head = ",".join(str(m) for m in (4,8,16) if (dec.tiles >> 16) & m)
+                event("AUTOTUNE", f"Muse Dense · FFN register M={register or 'none'} · "
+                      f"SWA verify Q{(dec.tiles>>8)&15} · prefill Q{(dec.tiles>>12)&15} M{dec.max_batch} · "
+                      f"fused head M={head or 'none'} · proposal {dec._env('WIZZA_MUSE_DENSE','auto') if dec.has_draft else 'direct'}")
             kv_label = f"{dec.kv_mode.upper()} Global KV" if getattr(dec, "kv_mode", "f16") == "q8_0" else "FP16 KV"
             event("CACHE", f"VRAM {dec.vram_bytes / 2**30:.2f} GiB · {kv_label} · sliding window {dec.n_swa:,}")
             event("READY", f"{label} · loaded in {dec.boot_s:.2f} s")
@@ -160,6 +166,9 @@ class NativeMuse:
                 context_used=min(self.max_context, d.prefilled + self.live.get("generated", 0)),
                 prefill_batches=d.prefill_batches,
                 verification_batches=d.verify_batches,
+                muse_tree_batches=d.dense.branches,
+                muse_leaf_hits=d.dense.rescues,
+                muse_shortlist_batches=d.dense.short_rounds,
                 draft_accepted=d.accepted,
                 draft_offered=d.offered,
                 draft_window=d.current_window if d.has_draft else 0,
@@ -376,6 +385,9 @@ class NativeMuse:
             output_tokens=count, decode_tok_s=rate, duration_s=elapsed,
             reasoning_recoveries=0, accepted=d.accepted, offered=d.offered,
             prefill_batches=d.prefill_batches, verification_batches=d.verify_batches,
+            muse_tree_batches=d.dense.branches, muse_leaf_hits=d.dense.rescues,
+            muse_tree16_batches=d.dense.wide_batches,
+            muse_shortlist_batches=d.dense.short_rounds,
         )
         self.last_done = rec
         record_request(self.data, self.history, rec, pre)

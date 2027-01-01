@@ -1,0 +1,157 @@
+/* Desktop only. Keep the canvas, model stream and live charts on their own clocks. */
+@media (prefers-reduced-motion: no-preference) {
+  :root {
+    --wz-out: cubic-bezier(.19,1,.32,1);
+    --wz-glide: cubic-bezier(.22,.72,.18,1);
+    --wz-spring: cubic-bezier(.2,1.38,.4,1);
+    --wz-control: background-color 145ms ease, color 145ms ease, border-color 160ms ease,
+                  box-shadow 170ms ease, scale 210ms var(--wz-spring), translate 190ms var(--wz-out);
+  }
+  @keyframes wz-rise { from { opacity:0; translate:0 12px } }
+  @keyframes wz-reveal { from { opacity:0; translate:var(--wz-enter-x,14px) 0 } }
+  @keyframes wz-pop { from { opacity:0; scale:.76 } }
+  @keyframes wz-appear { from { opacity:0 } }
+  @keyframes wz-wake { from { opacity:.35; translate:0 -6px } }
+
+  /* Startup and navigation. The active view keeps its own scroll container. */
+  #windowBar { animation:wz-wake 320ms var(--wz-out) }
+  #workspace main>header { animation:wz-appear 290ms ease-out }
+  #sidebar>.brand, #sidebar>#btnNewChat, #sidebar>nav, #sidebar>#sessionList {
+    --wz-enter-x:-16px;
+    animation:wz-reveal 340ms var(--wz-out) backwards;
+  }
+  #sidebar>#btnNewChat { animation-delay:35ms }
+  #sidebar>nav { animation-delay:65ms }
+  #sidebar>#sessionList { animation-delay:90ms }
+  #workspace #sidebar {
+    transition:margin-left 265ms var(--wz-glide), opacity 175ms, display 265ms allow-discrete,
+               background-color 200ms,color 200ms;
+  }
+  #workspace.hide-left #sidebar { margin-left:-254px; opacity:0; pointer-events:none }
+  @starting-style {
+    #workspace:not(.hide-left) #sidebar { margin-left:-254px; opacity:0 }
+  }
+  @media (min-width:851px) {
+    #workspace { transition:padding-left 265ms var(--wz-glide),background-color 200ms,color 200ms }
+  }
+  #workspace main:not(:has(#wz-panel:not([hidden]))) {
+    transition:grid-template-columns 260ms var(--wz-glide),background-color 200ms,border-color 200ms,color 200ms
+  }
+  #quickPanel .quickGrid { transition:opacity 155ms, translate 245ms var(--wz-glide),background-color 200ms }
+  #quickPanel[inert] .quickGrid { opacity:0; translate:20px 0 }
+  #quickPanel :is(#settings,#telemetryRail):not([hidden]) {
+    animation:wz-reveal 270ms var(--wz-out)
+  }
+  #quickPanel :is(#gen,#connect):not([hidden]), .pref-main>section:not([hidden]),
+  .view-pane.active>.page, .view-pane.active>.lib-page, .view-pane.active>.pref-rail {
+    animation:wz-rise 290ms var(--wz-out)
+  }
+  .view-pane.active>.page>:is(h1,h2,h3), .lib-top, .pref-main h2 { animation:wz-wake 240ms var(--wz-out) }
+  /* The preview iframe owns its hit-testing coordinates. Keep every ancestor stationary. */
+  #wz-panel.expanded .wz-toolbar, #wz-stage>pre { animation:wz-appear 210ms ease-out }
+  #wz-phone[aria-pressed=true] svg { animation:wz-pop 235ms var(--wz-spring) }
+
+  /* Keep control hit areas stable. Animate the glyph for directional actions. */
+  body button, #workspace #contextChoices button, #workspace .session-item,
+  #workspace .composer .controls :is(#btnSend,#btnStopGen) { transition:var(--wz-control) }
+  body button:enabled:active { scale:.96; transition-duration:65ms }
+  #workspace button:is(.nav-tab,.lib-family,.starter-card,.lib-publisher):enabled:active { scale:.985 }
+  :is(#btnNewChat,.starter-card,#deskPower,.lib-family,[data-look],.pref-action,.lib-install):enabled:hover {
+    translate:0 -2px
+  }
+  :is(#windowBar,.nav-tab,#btnNewChat,.starter-card,#quickToggle,#btnSend,#theme,#pref-back,#pref-library,
+      #wz-footer,.msg-actions,.wz-toolbar,.pref-rail) svg {
+    transition:translate 230ms var(--wz-spring),rotate 290ms var(--wz-glide),scale 200ms var(--wz-spring)
+  }
+  :is(.nav-tab,.starter-card,#pref-library):hover svg { translate:2px 0 }
+  #windowBar button:enabled:hover svg, .msg-actions button:enabled:hover svg { scale:1.12 }
+  #pref-back:hover svg, #frameBack:enabled:hover svg { translate:-3px 0 }
+  #frameForward:enabled:hover svg { translate:3px 0 }
+  #btnNewChat:hover svg { rotate:90deg }
+  #theme svg { animation:wz-pop 240ms var(--wz-spring) }
+  #theme:hover svg { rotate:22deg }
+  #sidebar .session-del { transition:opacity 140ms, scale 180ms var(--wz-spring), color 140ms }
+  #sidebar .session-item:not(:hover,:focus-within) .session-del { scale:.8 }
+  #messageList .assistant:not(:has(.streaming)) .msg-actions { animation:wz-wake 220ms var(--wz-out) }
+  #wz-panel:not([hidden]) .wz-toolbar { animation:wz-reveal 230ms var(--wz-out) }
+  #wz-preview-header:not([hidden]) { animation:wz-appear 185ms ease-out }
+  #btnSend:enabled:hover svg { translate:0 -2px }
+  #view-preferences input[type=checkbox] { transition:background-color 155ms }
+  #view-preferences input[type=checkbox]::before { transition:left 210ms var(--wz-spring) }
+  #workspace .wz-selecting {
+    position:relative; isolation:isolate; background-color:transparent!important; transition-property:color
+  }
+  #workspace .wz-selecting::before {
+    content:""; position:absolute; inset:0; border-radius:inherit;
+    background:var(--hover); pointer-events:none; z-index:-1; transform-origin:top left
+  }
+
+  /* Popovers are measured and focused synchronously, even on a rapid reopen.
+     Never keep their previous top-layer entry alive during dismissal. */
+  [popover]:popover-open, dialog[open] {
+    opacity:1; scale:1; translate:0;
+    transition:opacity 150ms ease-out, scale 215ms var(--wz-out), translate 210ms var(--wz-out)
+  }
+  [popover]:popover-open { transform-origin:top center }
+  :is(#themeMenu,#reasonMenu,#wz-menu,#wz-tool-menu):popover-open {
+    --wz-offset:6px; transform-origin:bottom center
+  }
+  dialog[open] { --wz-offset:12px }
+  #effortMenu:popover-open, #filePreview[open] { animation:none }
+  @starting-style {
+    [popover]:popover-open, dialog[open] { opacity:0; scale:.965; translate:0 var(--wz-offset,-6px) }
+  }
+  dialog[open]::backdrop { animation:wz-appear 180ms ease-out }
+  .toast, #desktopNotice:not([hidden]), #wz-todo:not([hidden]) { animation:wz-rise 240ms var(--wz-out) }
+
+  /* Conversation. Do not attach animation rules to token or markdown nodes. */
+  #view-chat.active.empty #heroEmpty h1 { animation:wz-rise 390ms var(--wz-out) backwards }
+  #view-chat.active.empty .dock { animation:wz-rise 360ms 45ms var(--wz-out) backwards }
+  #view-chat.active.empty .starter-card { animation:wz-rise 300ms 95ms var(--wz-out) backwards }
+  #view-chat.active.empty .starter-card:nth-child(2) { animation-delay:130ms }
+  #view-chat.active.empty .starter-card:nth-child(3) { animation-delay:165ms }
+  #view-chat.active.empty .starter-card:nth-child(4) { animation-delay:200ms }
+  #view-chat.active:not(.empty) #chatScroll { animation:wz-appear 210ms ease-out }
+  #view-chat.active:not(.empty) .dock { animation:wz-wake 230ms var(--wz-out) }
+  #workspace #view-chat .composer { transition:background-color 180ms }
+  #workspace #view-chat .composer:focus-within #btnSend:enabled svg {
+    animation:wz-pop 260ms var(--wz-spring)
+  }
+  .file-chip, .wz-artifact, .msg-card .msg-metrics:not(:empty) { animation:wz-rise 230ms var(--wz-out) }
+  #btnStopGen:not(.hidden), #btnSend:not(.hidden), .copy-code-btn.copied,
+  #pref-themes [aria-pressed=true] svg, .lib-family[aria-pressed=true]::after {
+    animation:wz-pop 230ms var(--wz-spring)
+  }
+  /* Activity rows are replaced as tool events arrive. Keep their content readable on open. */
+  :is(.wz-events,.wz-row,.wz-artifact-source)[open]::details-content {
+    animation:wz-wake 180ms var(--wz-out)
+  }
+  #extraSampling, .think-details, #wz-todo {
+    &::details-content {
+      interpolate-size:allow-keywords; block-size:0; opacity:0; overflow:clip;
+      transition:block-size 210ms var(--wz-glide), opacity 150ms, content-visibility 210ms allow-discrete
+    }
+    &[open]::details-content { block-size:auto; opacity:1 }
+  }
+
+  /* Model and runtime state changes. Avoid restarting effects on each poll. */
+  .lib-progress:not([hidden]), .lib-empty { animation:wz-rise 245ms var(--wz-out) }
+  .lib-progress progress::-webkit-progress-value { transition:width 240ms linear }
+  .lib-family .lib-logo, .lib-family .flash-mark { transition:scale 215ms var(--wz-spring) }
+  .lib-family:hover :is(.lib-logo,.flash-mark) { scale:1.09 }
+  #deskPower[aria-busy=true] svg, #modelsTab.transferring::after {
+    animation:wz-working 1.3s ease-in-out infinite
+  }
+  @keyframes wz-working { 50% { opacity:.45; scale:.86 } }
+  #deskPower[data-state=on]:not([aria-busy=true]) svg { animation:wz-pop 280ms var(--wz-spring) }
+  #gpuFill, #quickPanel .track i, #quickPanel .meter i { transition:width 340ms var(--wz-glide) }
+  #windowBar, #workspace main header, #workspace #view-chat, #workspace .pref-rail,
+  #workspace .pref-scroll, #quickPanel, #wz-panel {
+    transition:background-color 200ms,border-color 200ms,color 200ms
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after, *::backdrop, details::details-content {
+    animation:none!important; transition:none!important; scroll-behavior:auto!important
+  }
+}

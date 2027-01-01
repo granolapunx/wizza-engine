@@ -1502,10 +1502,10 @@ class Qwen4Decoder:
 
         df_p = Path(draft_pack).resolve() if (enable_draft and draft_pack and Path(draft_pack).is_file()) else None
         dv_p = Path(draft_vocab).resolve() if (draft_vocab and Path(draft_vocab).is_file()) else None
-        if df_p is None and enable_draft:
+        if enable_draft and (df_p is None or dv_p is None):
             fam_dir = _shared_assets(is_flash)
             cand_df = fam_dir / "dflash2" / "dflash2-q4.pack"
-            if cand_df.is_file():
+            if df_p is None and cand_df.is_file():
                 df_p = cand_df.resolve()
             if dv_p is None:
                 for cand_dv in (fam_dir / "draft_vocab.bin", fam_dir / "mtp" / "draft_vocab.bin"):
@@ -1513,7 +1513,13 @@ class Qwen4Decoder:
                         dv_p = cand_dv.resolve()
                         break
 
-        if df_p is not None:
+        # IQ packs need two allocated verify rows even for a one-token step.
+        # Select target-only when either sidecar is unavailable. No MTP,
+        # neural or suffix proposals are permitted on this path.
+        if df_p is None or dv_p is None:
+            df_p = dv_p = None
+            args.extend(["--spec", "2", "--suffix-draft", "0"])
+        else:
             default_conf = (
                 "0.35" if (is_flash and rtx_profile == "wide")
                 else ("0.30" if is_flash else ("0.26" if micro_q4 else ("0.30" if (rtx_balanced and not rtx_micro) else "0.20")))
@@ -1684,6 +1690,9 @@ class Qwen4Decoder:
             if k.startswith(("WIZZA_", "CUDA_")):
                 env_map[k] = v
 
+        if df_p is None:
+            env_map.update(WIZZA_DRAFT_AUTO_LANG="0", WIZZA_CHRONO_SUFFIX="0",
+                           WIZZA_SPEC_PROB="0", WIZZA_V3_VERIFY_WINDOW="0")
         Path(ldir_s).mkdir(parents=True, exist_ok=True)
         log_path = Path(ldir_s) / ("flashnext-hypercore.log" if is_flash else "qwen4-hypercore.log")
         self._hc_log_path = log_path

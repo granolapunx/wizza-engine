@@ -136,7 +136,7 @@ def calibration_key(cfg, root=ROOT):
                   root / "bin/wizza-runtime-v2" / ("wizza_runtime.dll" if os.name=="nt" else "wizza_runtime.so")):
             if p.is_file():
                 paths.append(p)
-    if draft:
+    if draft and not (stem == "qwen4" and cfg.get("disable_qwen_draft")):
         paths.append(root / draft)
     ids = [short_sha256(p) for p in paths]
     if not all(ids):

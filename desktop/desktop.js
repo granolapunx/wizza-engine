@@ -96,6 +96,7 @@
     const busy=sent||!['online','offline'].includes(info.status);
     $('localName').textContent=current?title(current):info.live||'Choose a model';
     $('localName').title=current?.file||info.live||'Select a GGUF';
+    $('deskPower').setAttribute('aria-busy',String(sent||info.status==='loading'||info.status==='stopping'));
     $('deskPower').disabled=busy||external||(!current&&!live);
     $('deskPower').dataset.state=external?'external':live?'on':'off';
     $('powerText').textContent=sent?'Please wait…':external?'Connected':live?'Stop engine':

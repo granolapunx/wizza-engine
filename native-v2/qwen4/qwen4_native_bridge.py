@@ -72,7 +72,8 @@ class NativeQwen4:
         return p if p.is_absolute() else (self.cwd / p).resolve()
 
     def _resolve_aux(self, target: Path, is_flash: bool) -> tuple[Path | None, Path | None, Path | None]:
-        fam_dir = self.cwd / "models" / "_shared" / ("qwen38-flashnext" if is_flash else "qwen4-35b-a3b")
+        from wizza_library import library
+        fam_dir = library(self.cwd) / "_shared" / ("qwen38-flashnext" if is_flash else "qwen4-35b-a3b")
         prof = self.cfg.get("expert_profile")
         if prof:
             pp = Path(str(prof))
@@ -144,7 +145,18 @@ class NativeQwen4:
             prof_p, df_p, dv_p = self._resolve_aux(target, is_flash)
             pack_p = self._resolve_pack(target)
             env_df = os.getenv("WIZZA_QWEN4_DFLASH2", "").strip().lower()
-            enable_draft = (env_df not in ("0", "false", "no", "off")) if df_p is not None and not self.cfg.get("disable_qwen_draft") else False
+            enable_draft = (not self.cfg.get("disable_qwen_draft") and
+                            env_df not in ("0", "false", "no", "off") and
+                            df_p is not None and df_p.is_file() and
+                            dv_p is not None and dv_p.is_file())
+            # An AUTO recipe can be tuned before the worker builds its tokenizer.
+            if enable_draft and not is_flash and not self.cfg.get("pack_dir") and pack_p:
+                from wizza_qwen4 import resolve_draft
+                df_p, dv_p, reason = resolve_draft(self.cwd, pack_p / "tokenizer",
+                    {"dflash2_path": df_p, "draft_vocab": dv_p})
+                if reason:
+                    enable_draft = False
+                    self.logger.info("draft_skipped", reason=reason)
             # Full elastic HyperCore context (up to 262144 Qwen4 / 131072 Flash Next on 12 GB+).
             req_ctx = min(self.max_context, int(self.cfg.get("qwen4_native_ctx") or self.max_context))
 

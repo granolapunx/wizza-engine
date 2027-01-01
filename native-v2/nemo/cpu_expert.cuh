@@ -9,7 +9,7 @@ namespace host_gguf {
 #define WIZZA_GGUF_QUAL __device__
 } // namespace host_gguf
 
-constexpr int MAX_CPU_SPLIT = 4;
+constexpr int MAX_CPU_SPLIT = 8;
 
 struct alignas(64) Exchange {
     int at, id;
@@ -163,7 +163,10 @@ static inline float reduce32_cuda_order(const float a[32]) {
 struct CpuExperts {
     Exchange *h=nullptr, *device=nullptr;
     struct Work { CpuExperts *pool; const byte_t *p; int n, m, ty, cap = 1; };
+    struct FusedWork { CpuExperts *pool; const byte_t *up_p, *dn_p; int up_ty, dn_ty, cap = 1; };
+    struct PrefillJob { int expert_id, offset, count; };
     Work jobs[40][2]{};
+    FusedWork fused_jobs[40]{};
     Exchange *cur_ex = nullptr;
     std::vector<std::thread> workers;
     std::condition_variable ready;
@@ -177,6 +180,14 @@ struct CpuExperts {
     alignas(32) float xt[F];
     alignas(32) Act act_buf[F / 32];
     bool use_avx2 = false;
+    bool use_avx512 = false;
+    // Prefill batch mode (reuses worker pool without spin-wakeup contention).
+    bool prefill_mode = false;
+    const byte_t *pf_up = nullptr, *pf_dn = nullptr;
+    int pf_up_ty = 0, pf_dn_ty = 0, pf_njobs = 0;
+    const PrefillJob *pf_jobs = nullptr;
+    const float *pf_xin = nullptr;
+    float *pf_yout = nullptr;
 
     static bool type_supported(int ty) {
         return ty == 39 || ty == 16 || ty == 17 || ty == 19 || ty == 22;
@@ -203,9 +214,22 @@ struct CpuExperts {
         return false;
 #endif
     }
+    static bool has_avx512() {
+#ifdef WIZZA_NEMO_HAVE_VNNI
+        return nemo::vnni::has_avx512_vnni();
+#else
+        return false;
+#endif
+    }
     static bool supported() {
-        // AVX2+FMA fast path on x86_64; portable scalar fallback works everywhere (incl. ARM64/Grace).
+        // AVX-512 VNNI or AVX2+FMA fast path on x86_64; portable scalar fallback everywhere.
         return true;
+    }
+    static inline void act_cpu(float *hidden) {
+        for (int i = 0; i < F; ++i) {
+            float y = std::fmax(0.f, 16.f * std::tanh(hidden[i] * (1.f / 16.f)));
+            hidden[i] = y * y;
+        }
     }
 
     static void quantize_cpu(const float *x, Act *out, int n) {
@@ -638,6 +662,13 @@ struct CpuExperts {
         int chunk=w.n==D ? 64 : 16;
         for(int lo=start.fetch_add(chunk);lo<w.m;lo=start.fetch_add(chunk)) {
             int hi = std::min(w.m, lo + chunk);
+#ifdef WIZZA_NEMO_HAVE_VNNI
+            if (use_avx512 && nemo::vnni::eval_rows_vnni(
+                    w.ty, p, stride, w.n, lo, hi,
+                    reinterpret_cast<const nemo::vnni::ActView *>(act_buf), xt, y)) {
+                continue;
+            }
+#endif
             for(int i=lo;i<hi;i++)
                 y[i]=eval_row(w.ty, p+size_t(i)*stride, x_raw, w.n);
         }
@@ -645,15 +676,125 @@ struct CpuExperts {
         _mm_setcsr(old);
 #endif
     }
+    void run_prefill_worker() {
+#if defined(_M_X64) || defined(__x86_64__)
+        const auto old = _mm_getcsr();
+        _mm_setcsr((old & ~0x6000u) | 0x8040u);
+#endif
+        const int up_stride = row_stride(pf_up_ty, D);
+        const int dn_stride = row_stride(pf_dn_ty, F);
+        alignas(32) float loc_hidden[F];
+        alignas(32) float loc_xt[F];
+        alignas(32) Act loc_act[F / 32];
+        for (int j = start.fetch_add(1, std::memory_order_relaxed); j < pf_njobs;
+             j = start.fetch_add(1, std::memory_order_relaxed)) {
+            const PrefillJob &job = pf_jobs[j];
+            const byte_t *up_base = pf_up + size_t(job.expert_id) * F * up_stride;
+            const byte_t *dn_base = pf_dn + size_t(job.expert_id) * D * dn_stride;
+            for (int c = 0; c < job.count; ++c) {
+                const float *x_in = pf_xin + size_t(job.offset + c) * D;
+                float *y_out = pf_yout + size_t(job.offset + c) * D;
+                if (pf_up_ty == 39) {
+                    if (use_avx2 || use_avx512) {
+                        for (int i = 0; i < D; i += 256)
+                            for (int jj = 0; jj < 32; ++jj)
+                                for (int k = 0; k < 8; ++k) loc_xt[i + 8 * jj + k] = x_in[i + 32 * k + jj];
+                    }
+                } else {
+#ifdef WIZZA_NEMO_HAVE_VNNI
+                    if (use_avx512)
+                        nemo::vnni::quantize_avx512(x_in, reinterpret_cast<nemo::vnni::ActView *>(loc_act), D);
+                    else
+#endif
+                        quantize_cpu(x_in, loc_act, D);
+                }
+                bool did_up = false;
+#ifdef WIZZA_NEMO_HAVE_VNNI
+                if (use_avx512)
+                    did_up = nemo::vnni::eval_rows_vnni(
+                        pf_up_ty, up_base, up_stride, D, 0, F,
+                        reinterpret_cast<const nemo::vnni::ActView *>(loc_act), loc_xt, loc_hidden);
+#endif
+                if (!did_up) {
+                    for (int r = 0; r < F; ++r) {
+                        const byte_t *row = up_base + size_t(r) * up_stride;
+#if defined(_M_X64) || defined(__x86_64__)
+                        if (use_avx2) {
+                            switch (pf_up_ty) {
+                            case 39: loc_hidden[r] = dot_mxfp4_avx2(row, loc_xt, D); break;
+                            case 16: loc_hidden[r] = dot_iq2xxs_avx2(row, loc_act, D); break;
+                            case 17: loc_hidden[r] = dot_iq2xs_avx2(row, loc_act, D); break;
+                            case 22: loc_hidden[r] = dot_iq2s_avx2(row, loc_act, D); break;
+                            case 19: loc_hidden[r] = dot_iq1s_avx2(row, loc_act, D); break;
+                            default: loc_hidden[r] = 0.f; break;
+                            }
+                        } else
+#endif
+                        {
+                            loc_hidden[r] = (pf_up_ty == 39)
+                                ? dot_mxfp4_scalar(row, x_in, D)
+                                : dot_iq_scalar(pf_up_ty, row, loc_act, D);
+                        }
+                    }
+                }
+                act_cpu(loc_hidden);
+                if (pf_dn_ty == 39) {
+                    if (use_avx2 || use_avx512) {
+                        for (int i = 0; i < F; i += 256)
+                            for (int jj = 0; jj < 32; ++jj)
+                                for (int k = 0; k < 8; ++k) loc_xt[i + 8 * jj + k] = loc_hidden[i + 32 * k + jj];
+                    }
+                } else {
+#ifdef WIZZA_NEMO_HAVE_VNNI
+                    if (use_avx512)
+                        nemo::vnni::quantize_avx512(loc_hidden, reinterpret_cast<nemo::vnni::ActView *>(loc_act), F);
+                    else
+#endif
+                        quantize_cpu(loc_hidden, loc_act, F);
+                }
+                bool did_dn = false;
+#ifdef WIZZA_NEMO_HAVE_VNNI
+                if (use_avx512)
+                    did_dn = nemo::vnni::eval_rows_vnni(
+                        pf_dn_ty, dn_base, dn_stride, F, 0, D,
+                        reinterpret_cast<const nemo::vnni::ActView *>(loc_act), loc_xt, y_out);
+#endif
+                if (!did_dn) {
+                    for (int r = 0; r < D; ++r) {
+                        const byte_t *row = dn_base + size_t(r) * dn_stride;
+#if defined(_M_X64) || defined(__x86_64__)
+                        if (use_avx2) {
+                            switch (pf_dn_ty) {
+                            case 39: y_out[r] = dot_mxfp4_avx2(row, loc_xt, F); break;
+                            case 16: y_out[r] = dot_iq2xxs_avx2(row, loc_act, F); break;
+                            case 17: y_out[r] = dot_iq2xs_avx2(row, loc_act, F); break;
+                            case 22: y_out[r] = dot_iq2s_avx2(row, loc_act, F); break;
+                            case 19: y_out[r] = dot_iq1s_avx2(row, loc_act, F); break;
+                            default: y_out[r] = 0.f; break;
+                            }
+                        } else
+#endif
+                        {
+                            y_out[r] = (pf_dn_ty == 39)
+                                ? dot_mxfp4_scalar(row, loc_hidden, F)
+                                : dot_iq_scalar(pf_dn_ty, row, loc_act, F);
+                        }
+                    }
+                }
+            }
+        }
+#if defined(_M_X64) || defined(__x86_64__)
+        _mm_setcsr(old);
+#endif
+    }
     void init(int count) {
         use_avx2 = has_avx2();
+        use_avx512 = has_avx512();
         for(int i=1;i<count;i++) workers.emplace_back([this](){
             unsigned seen=0;
             while(true) {
                 unsigned g = gen_atomic.load(std::memory_order_acquire);
                 if (g == seen) {
-                    // Brief spin (~300 us) keeps workers hot across the 28 MoE layers of a token,
-                    // then sleeps on CV for 0% idle CPU between requests.
                     for (int spin = 0; spin < 48000; ++spin) {
                         g = gen_atomic.load(std::memory_order_acquire);
                         if (g != seen || quit_flag.load(std::memory_order_relaxed)) break;
@@ -675,7 +816,8 @@ struct CpuExperts {
                     g = gen_atomic.load(std::memory_order_acquire);
                 }
                 seen = g;
-                run(*task);
+                if (prefill_mode) run_prefill_worker();
+                else run(*task);
                 left_atomic.fetch_sub(1, std::memory_order_release);
             }
         });
@@ -688,6 +830,49 @@ struct CpuExperts {
         ready.notify_all();
         for(auto &t:workers) t.join();
     }
+    void prep_input(int ty, const float *x, int n) {
+        if (ty == 39) {
+            if (use_avx2 || use_avx512) {
+                for (int i = 0; i < n; i += 256)
+                    for (int j = 0; j < 32; j++)
+                        for (int k = 0; k < 8; k++) xt[i + 8 * j + k] = x[i + 32 * k + j];
+            }
+        } else {
+#if defined(_M_X64) || defined(__x86_64__)
+            const auto old = _mm_getcsr();
+            _mm_setcsr((old & ~0x6000u) | 0x8040u);
+#endif
+#ifdef WIZZA_NEMO_HAVE_VNNI
+            if (use_avx512)
+                nemo::vnni::quantize_avx512(x, reinterpret_cast<nemo::vnni::ActView *>(act_buf), n);
+            else
+#endif
+                quantize_cpu(x, act_buf, n);
+#if defined(_M_X64) || defined(__x86_64__)
+            _mm_setcsr(old);
+#endif
+        }
+    }
+    void dispatch_one_ex(const Work &w) {
+        task = &w;
+        prefill_mode = false;
+        start.store(0, std::memory_order_relaxed);
+        int nw = int(workers.size());
+        if (nw > 0) {
+            left_atomic.store(nw, std::memory_order_relaxed);
+            gen_atomic.fetch_add(1, std::memory_order_seq_cst);
+            if (sleeping.load(std::memory_order_seq_cst) > 0) {
+                std::lock_guard<std::mutex> guard(lock);
+                ready.notify_all();
+            }
+        }
+        run(w);
+        while (left_atomic.load(std::memory_order_acquire) > 0) {
+#if defined(_M_X64) || defined(__x86_64__)
+            _mm_pause();
+#endif
+        }
+    }
     void dispatch(const Work &w) {
         int cap = w.cap > MAX_CPU_SPLIT ? MAX_CPU_SPLIT : (w.cap < 1 ? 1 : w.cap);
         for (int s = 0; s < cap; ++s) {
@@ -695,44 +880,60 @@ struct CpuExperts {
             if (ex->at < 0) continue;
             cur_ex = ex;
             auto x = w.n == D ? ex->input : ex->hidden;
-            if (w.ty == 39) {
-                if (use_avx2) {
-                    for (int i = 0; i < w.n; i += 256)
-                        for (int j = 0; j < 32; j++)
-                            for (int k = 0; k < 8; k++) xt[i + 8 * j + k] = x[i + 32 * k + j];
-                }
-            } else {
-#if defined(_M_X64) || defined(__x86_64__)
-                const auto old = _mm_getcsr();
-                _mm_setcsr((old & ~0x6000u) | 0x8040u);
-#endif
-                quantize_cpu(x, act_buf, w.n);
-#if defined(_M_X64) || defined(__x86_64__)
-                _mm_setcsr(old);
-#endif
-            }
-            task = &w;
-            start.store(0, std::memory_order_relaxed);
-            int nw = int(workers.size());
-            if (nw > 0) {
-                left_atomic.store(nw, std::memory_order_relaxed);
-                gen_atomic.fetch_add(1, std::memory_order_seq_cst);
-                if (sleeping.load(std::memory_order_seq_cst) > 0) {
-                    std::lock_guard<std::mutex> guard(lock);
-                    ready.notify_all();
-                }
-            }
-            run(w);
-            while (left_atomic.load(std::memory_order_acquire) > 0) {
-#if defined(_M_X64) || defined(__x86_64__)
-                _mm_pause();
-#endif
-            }
+            prep_input(w.ty, x, w.n);
+            dispatch_one_ex(w);
         }
         cur_ex = nullptr;
+    }
+    void dispatch_fused(const FusedWork &fw) {
+        int cap = fw.cap > MAX_CPU_SPLIT ? MAX_CPU_SPLIT : (fw.cap < 1 ? 1 : fw.cap);
+        Work wu{this, fw.up_p, D, F, fw.up_ty, cap};
+        Work wd{this, fw.dn_p, F, D, fw.dn_ty, cap};
+        for (int s = 0; s < cap; ++s) {
+            Exchange *ex = h + s;
+            if (ex->at < 0) continue;
+            cur_ex = ex;
+            prep_input(fw.up_ty, ex->input, D);
+            dispatch_one_ex(wu);
+            act_cpu(ex->hidden);
+            prep_input(fw.dn_ty, ex->hidden, F);
+            dispatch_one_ex(wd);
+        }
+        cur_ex = nullptr;
+    }
+    void run_prefill_experts(const byte_t *up_p, const byte_t *dn_p, int up_ty, int dn_ty,
+                             const PrefillJob *jobs_arr, int n_jobs,
+                             const float *x_in, float *y_out) {
+        if (n_jobs <= 0) return;
+        pf_up = up_p; pf_dn = dn_p;
+        pf_up_ty = up_ty; pf_dn_ty = dn_ty;
+        pf_jobs = jobs_arr; pf_njobs = n_jobs;
+        pf_xin = x_in; pf_yout = y_out;
+        prefill_mode = true;
+        start.store(0, std::memory_order_relaxed);
+        int nw = int(workers.size());
+        if (nw > 0) {
+            left_atomic.store(nw, std::memory_order_relaxed);
+            gen_atomic.fetch_add(1, std::memory_order_seq_cst);
+            if (sleeping.load(std::memory_order_seq_cst) > 0) {
+                std::lock_guard<std::mutex> guard(lock);
+                ready.notify_all();
+            }
+        }
+        run_prefill_worker();
+        while (left_atomic.load(std::memory_order_acquire) > 0) {
+#if defined(_M_X64) || defined(__x86_64__)
+            _mm_pause();
+#endif
+        }
+        prefill_mode = false;
     }
     static void CUDART_CB call(void *p) {
         auto &w=*static_cast<Work*>(p);
         w.pool->dispatch(w);
+    }
+    static void CUDART_CB call_fused(void *p) {
+        auto &fw=*static_cast<FusedWork*>(p);
+        fw.pool->dispatch_fused(fw);
     }
 };

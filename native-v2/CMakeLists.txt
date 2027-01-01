@@ -159,6 +159,22 @@ set_target_properties(wizza_muse PROPERTIES
 add_library(wizza_nemo SHARED nemo/nemo.cu)
 target_include_directories(wizza_nemo PRIVATE nemo runtime/include runtime/src)
 target_link_libraries(wizza_nemo PRIVATE wizza_platform Threads::Threads)
+if(WIZZA_HOST_X86)
+  add_library(wizza_nemo_vnni STATIC
+    nemo/nemo_cpu_vnni.cpp
+  )
+  target_include_directories(wizza_nemo_vnni PUBLIC nemo runtime/src runtime/include)
+  if(MSVC)
+    target_compile_options(wizza_nemo_vnni PRIVATE /O2 /MT /arch:AVX512 /fp:precise /utf-8)
+  else()
+    target_compile_options(wizza_nemo_vnni PRIVATE
+      -O3 -fPIC -ffp-contract=off
+      -mavx512f -mavx512bw -mavx512vl -mavx512dq -mavx512vnni -mf16c -mfma)
+  endif()
+  set_target_properties(wizza_nemo_vnni PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  target_compile_definitions(wizza_nemo PRIVATE WIZZA_NEMO_HAVE_VNNI=1)
+  target_link_libraries(wizza_nemo PRIVATE wizza_nemo_vnni)
+endif()
 target_compile_options(wizza_nemo PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--use_fast_math>)
 wizza_apply_common_opts(wizza_nemo)
 set_target_properties(wizza_nemo PROPERTIES

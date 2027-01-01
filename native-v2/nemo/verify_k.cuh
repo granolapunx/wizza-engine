@@ -156,7 +156,7 @@ __global__ void striped_k(W w, const float *x, float *y) {
             uint32_t lo_buf[8];
 #pragma unroll
             for (int h = 0; h < 8; ++h) lo_buf[h] = __ldg(&base[(12 + 8 * p + h) * 32]);
-#pragma unroll 1
+#pragma unroll 2
             for (int sub = 0; sub < 2; ++sub) {
                 int g = 2 * p + sub;
                 uint8_t a, b;

@@ -305,9 +305,27 @@ def resolve_draft(root, tokenizer, shared):
     return draft, vocab, ''
 
 
-def shared_assets(root, *, bootstrap=False):
+def startup_assets(root, library, *, draft=True):
+    """Restore stock sidecars at launch, never during library discovery.
+
+    Missing or damaged optional weights must not prevent a target-only
+    session. The uniform expert profile is independent of DFlash2.
+    """
+    try:
+        return shared_assets(root, bootstrap=True, library=library, use_bundle=draft), ""
+    except (RuntimeError, OSError, ValueError, EOFError) as exc:
+        reason = f"Qwen4 sidecar preparation failed ({exc})"
+        try:
+            assets = shared_assets(root, bootstrap=True, library=library, use_bundle=False)
+        except (RuntimeError, OSError, ValueError, EOFError):
+            assets = dict.fromkeys(SHARED)
+        assets["dflash2_path"] = assets["draft_vocab"] = None
+        return assets, reason
+
+
+def shared_assets(root, *, bootstrap=False, library=None, use_bundle=True):
     """One-time import for an existing install. No library scan or target model dependency."""
-    dest = root / 'models' / '_shared' / FAMILY
+    dest = (library if library is not None else root / 'models') / '_shared' / FAMILY
     paths = {key: dest / name for key, name in SHARED.items()}
     checks = {'dflash2_path': valid_draft, 'draft_vocab': valid_vocab, 'expert_profile': valid_profile}
     manifest = dest / 'assets.json'
@@ -316,7 +334,7 @@ def shared_assets(root, *, bootstrap=False):
     if not isinstance(records, dict):
         records = {}
     repaired = False
-    if bootstrap and (root / builtin.BUNDLE).is_file():
+    if bootstrap and use_bundle and (root / builtin.BUNDLE).is_file():
         # Never overwrite a registered, intentionally custom pack.
         name = SHARED['dflash2_path']
         entry = records.get(name)
@@ -332,11 +350,13 @@ def shared_assets(root, *, bootstrap=False):
             if any(not isinstance(records.get(n), dict) or records[n].get("sha256") != builtin.FILES[n][1]
                    for n in SHARED.values()):
                 records = {}
-    if bootstrap and (repaired or not records):
+    if bootstrap and (repaired or not records or not paths['expert_profile'].is_file()):
         legacy = root / 'models' / FAMILY
         imports = {k: legacy / v for k,v in SHARED.items()}
         imports['draft_vocab'] = legacy / 'mtp-wizza-iq4nl' / 'draft_vocab.bin'
         for key, target in paths.items():
+            if not use_bundle and key != "expert_profile":
+                continue
             src = imports[key]
             if not target.exists() and checks[key](src):
                 target.parent.mkdir(parents=True, exist_ok=True)

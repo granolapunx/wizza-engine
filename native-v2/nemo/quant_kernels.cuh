@@ -9,6 +9,15 @@ struct alignas(4) Act {
     int q[8];
 };
 
+// Expand four low bits to four sign bytes. PRMT replicates the selected
+// byte's high bit. IQ2 magnitudes are nonzero, so adding one to a
+// complemented byte below cannot carry into its neighbour.
+__device__ __forceinline__ unsigned iq_sign4(unsigned bits) {
+    unsigned v=(bits & 15u)*0x10204080u, mask;
+    asm("prmt.b32 %0, %1, 0, 0xba98;" : "=r"(mask) : "r"(v));
+    return mask;
+}
+
 __device__ __forceinline__ void quant_warp_write(float v, Act *dst, int lane) {
     float d = mx(fabsf(v)) / 127.f;
     int qi = d ? __float2int_rn(__fdiv_rn(v, d)) : 0;
@@ -96,8 +105,8 @@ inline bool is_dp4a_type(int ty) {
 // token activations (passed as M pointers into quantbuf). For M=1 this reduces
 // to the exact scalar inner loop with zero overhead; for M>1 every token preserves
 // bit-identical accumulation order with M=1.
-template <int Q, int M>
-__device__ __forceinline__ void dot32_m(const byte_t *row, int j, const Act *const (&act)[M], float (&acc)[M]) {
+template <int Q, int M, bool Signed=false>
+__device__ __forceinline__ void dot32_m(const byte_t *row, int j, const Act *const (&act)[M], float (&acc)[M],const uint2 *table=nullptr) {
     if constexpr (Q == 8) {
         const auto &b = ((const block_q8_0 *)row)[j];
         int v[M] = {};
@@ -257,11 +266,17 @@ __device__ __forceinline__ void dot32_m(const byte_t *row, int j, const Act *con
             for (int i = 0; i < 4; i++) {
                 unsigned signs = (bits >> (7 * i)) & 127u;
                 unsigned idx = (q_idx >> (8 * i)) & 255u;
-                const unsigned *g = reinterpret_cast<const unsigned *>(iq2xxs_grid + idx);
-                uint64_t sl = sign_lanes(signs);
-                unsigned m0 = unsigned(sl), m1 = unsigned(sl >> 32);
-                int w0 = int((g[0] ^ m0) + (m0 & 0x01010101u));
-                int w1 = int((g[1] ^ m1) + (m1 & 0x01010101u));
+                int w0, w1;
+                if constexpr (Signed) {
+                    uint2 g=__ldg(table + ((signs<<8)|idx));
+                    w0=int(g.x); w1=int(g.y);
+                } else {
+                    const unsigned *g = reinterpret_cast<const unsigned *>(iq2xxs_grid + idx);
+                    unsigned mask = sign_byte(signs);
+                    unsigned m0 = iq_sign4(mask), m1 = iq_sign4(mask >> 4);
+                    w0 = int((g[0] ^ m0) + (m0 & 0x01010101u));
+                    w1 = int((g[1] ^ m1) + (m1 & 0x01010101u));
+                }
 #pragma unroll
                 for (int t = 0; t < M; t++) {
                     int z = __dp4a(w0, act[t]->q[2 * i], 0);
@@ -280,10 +295,10 @@ __device__ __forceinline__ void dot32_m(const byte_t *row, int j, const Act *con
                 int idx = b.qs[4 * u + i] | (((qh_u >> (2 * i)) & 3u) << 8);
                 unsigned signs = b.qs[32 + 4 * u + i];
                 const unsigned *g = reinterpret_cast<const unsigned *>(iq2s_grid + idx);
-                unsigned m0 = ~__vcmpeq4(0, (signs * 0x01010101u) & 0x08040201u);
-                unsigned m1 = ~__vcmpeq4(0, ((signs >> 4) * 0x01010101u) & 0x08040201u);
-                int w0 = int(__vsub4(g[0] ^ m0, m0));
-                int w1 = int(__vsub4(g[1] ^ m1, m1));
+                unsigned m0 = iq_sign4(signs);
+                unsigned m1 = iq_sign4(signs >> 4);
+                int w0 = int((g[0] ^ m0) + (m0 & 0x01010101u));
+                int w1 = int((g[1] ^ m1) + (m1 & 0x01010101u));
                 float d = (i < 2) ? d0 : d1;
 #pragma unroll
                 for (int t = 0; t < M; t++) {
@@ -303,10 +318,10 @@ __device__ __forceinline__ void dot32_m(const byte_t *row, int j, const Act *con
                 int idx = b.qs[4 * u + i];
                 unsigned signs = idx >> 9;
                 const unsigned *g = reinterpret_cast<const unsigned *>(iq2xs_grid + (idx & 511));
-                uint64_t sl = sign_lanes(signs);
-                unsigned m0 = unsigned(sl), m1 = unsigned(sl >> 32);
-                int w0 = int(__vsub4(g[0] ^ m0, m0));
-                int w1 = int(__vsub4(g[1] ^ m1, m1));
+                unsigned mask = sign_byte(signs);
+                unsigned m0 = iq_sign4(mask), m1 = iq_sign4(mask >> 4);
+                int w0 = int((g[0] ^ m0) + (m0 & 0x01010101u));
+                int w1 = int((g[1] ^ m1) + (m1 & 0x01010101u));
                 float d = (i < 2) ? d0 : d1;
 #pragma unroll
                 for (int t = 0; t < M; t++) {
@@ -903,8 +918,101 @@ __global__ void build_exp_groups(const byte_t **slots, int lanes, ExpGroups *grp
     }
 }
 
-template <int Q, int Groups = 0>
-__global__ void linear_exps_grouped(W w, const Act *a, float *y, int is_down, const ExpGroups *grp) {
+// Parallel lock-free MoE expert grouping skipping nullptr slots (for hits-first / misses-second).
+__global__ void build_exp_groups_filtered(const byte_t **slots, int lanes, ExpGroups *grp) {
+    __shared__ const byte_t *su[8 * K], *sd[8 * K];
+    __shared__ int owner[8 * K], warp_cnt[4];
+    int tid = threadIdx.x, n = lanes * K;
+    if (tid < n) {
+        int t = tid / K, k = tid % K;
+        su[tid] = slots[t * 2 * K + k];
+        sd[tid] = slots[t * 2 * K + k + K];
+    }
+    __syncthreads();
+    bool is_head = false;
+    if (tid < n) {
+        const byte_t *u = su[tid];
+        if (u != nullptr) {
+            int own = tid;
+            for (int j = 0; j < tid; ++j) {
+                if (su[j] == u) { own = j; break; }
+            }
+            owner[tid] = own;
+            is_head = (own == tid);
+        } else {
+            owner[tid] = -1;
+        }
+    }
+    unsigned mask = __ballot_sync(0xffffffff, is_head);
+    int warp = tid >> 5, lane = tid & 31;
+    if (!lane) warp_cnt[warp] = __popc(mask);
+    __syncthreads();
+    int g = __popc(mask & ((1u << lane) - 1u));
+    if (warp >= 1) g += warp_cnt[0];
+    if (warp >= 2) g += warp_cnt[1];
+    if (warp >= 3) g += warp_cnt[2];
+    if (tid == 0) grp->count = warp_cnt[0] + warp_cnt[1] + warp_cnt[2] + warp_cnt[3];
+    __syncthreads();
+    if (is_head) {
+        grp->up[g] = su[tid];
+        grp->dn[g] = sd[tid];
+        int c = 0;
+        for (int j = tid; j < n; ++j) {
+            if (owner[j] == tid) {
+                grp->rows[g][c] = j / K;
+                grp->ks[g][c] = j % K;
+                ++c;
+            }
+        }
+        grp->deg[g] = c;
+    }
+}
+
+// Applies activation (+ optional Act quantization) ONLY to (row, k) pairs in grp.
+__global__ void act_quant_groups(const float *y_up, Act *qout, const ExpGroups *grp) {
+    int g = blockIdx.y;
+    if (g >= grp->count) return;
+    int i = blockIdx.x * 256 + threadIdx.x;
+    if (i >= F) return;
+    int deg = grp->deg[g];
+    int lane = i & 31;
+    int grp_idx = i >> 5;
+    for (int c = 0; c < deg; ++c) {
+        int t = grp->rows[g][c], k = grp->ks[g][c];
+        float v = y_up[t * P + k * F + i];
+        float y = fmaxf(0.f, 16.f * tanhf(v / 16.f));
+        y = y * y;
+        quant_warp_write(y, qout + t * 2048 + k * (F / 32) + grp_idx, lane);
+    }
+}
+
+__global__ void act_groups(float *y_up, const ExpGroups *grp) {
+    int g = blockIdx.y;
+    if (g >= grp->count) return;
+    int i = blockIdx.x * 256 + threadIdx.x;
+    if (i >= F) return;
+    int deg = grp->deg[g];
+    for (int c = 0; c < deg; ++c) {
+        int t = grp->rows[g][c], k = grp->ks[g][c];
+        float *p = y_up + t * P + k * F + i;
+        float y = fmaxf(0.f, 16.f * tanhf(*p / 16.f));
+        *p = y * y;
+    }
+}
+
+// Partitions resolved expert slot pointers into hit-only and miss-only arrays
+// (defined in nemo.cu after struct Bank).
+// Decode the complete IQ2_XXS grid once per Engine. 256 KiB of uint2
+// entries retain the exact signed magnitudes, without re-quantizing weights.
+__global__ void make_xxs_grid(uint2 *table) {
+    unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    auto g = reinterpret_cast<const unsigned *>(iq2xxs_grid + (i & 255u));
+    unsigned mask=sign_byte(i>>8);
+    unsigned a=iq_sign4(mask), b=iq_sign4(mask>>4);
+    table[i]=make_uint2((g[0]^a)+(a&0x01010101u),(g[1]^b)+(b&0x01010101u));
+}
+template <int Q, int Groups = 0, bool Signed = false>
+__global__ void linear_exps_grouped(W w, const Act *a, float *y, int is_down, const ExpGroups *grp, const uint2 *table=nullptr) {
     int g = blockIdx.y;
     if (g >= grp->count) return;
     int r = (blockIdx.x * blockDim.x + threadIdx.x) / 32;
@@ -937,7 +1045,7 @@ __global__ void linear_exps_grouped(W w, const Act *a, float *y, int is_down, co
             float acc[4] = {};
             for (int j = lane; j < ng; j += 32) {
                 const Act *ptrs[4] = {a0 + j, a1 + j, a2 + j, a3 + j};
-                dot32_m<Q, 4>(row, j, ptrs, acc);
+                dot32_m<Q, 4, Signed>(row, j, ptrs, acc,table);
             }
             float v0 = sum(acc[0]), v1 = sum(acc[1]), v2 = sum(acc[2]), v3 = sum(acc[3]);
             if (!lane) {
@@ -957,7 +1065,7 @@ __global__ void linear_exps_grouped(W w, const Act *a, float *y, int is_down, co
             float acc[3] = {};
             for (int j = lane; j < ng; j += 32) {
                 const Act *ptrs[3] = {a0 + j, a1 + j, a2 + j};
-                dot32_m<Q, 3>(row, j, ptrs, acc);
+                dot32_m<Q, 3, Signed>(row, j, ptrs, acc,table);
             }
             float v0 = sum(acc[0]), v1 = sum(acc[1]), v2 = sum(acc[2]);
             if (!lane) {
@@ -974,7 +1082,7 @@ __global__ void linear_exps_grouped(W w, const Act *a, float *y, int is_down, co
             float acc[2] = {};
             for (int j = lane; j < ng; j += 32) {
                 const Act *ptrs[2] = {a0 + j, a1 + j};
-                dot32_m<Q, 2>(row, j, ptrs, acc);
+                dot32_m<Q, 2, Signed>(row, j, ptrs, acc,table);
             }
             float v0 = sum(acc[0]), v1 = sum(acc[1]);
             if (!lane) {
@@ -988,7 +1096,7 @@ __global__ void linear_exps_grouped(W w, const Act *a, float *y, int is_down, co
             float acc[1] = {};
             for (int j = lane; j < ng; j += 32) {
                 const Act *ptrs[1] = {a0 + j};
-                dot32_m<Q, 1>(row, j, ptrs, acc);
+                dot32_m<Q, 1, Signed>(row, j, ptrs, acc,table);
             }
             float v0 = sum(acc[0]);
             if (!lane) y[t0 * P + k0 * w.m + r] = v0;

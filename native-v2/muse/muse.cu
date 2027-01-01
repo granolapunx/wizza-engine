@@ -34,14 +34,14 @@ using byte_t = unsigned char;
 constexpr int P = 20480;          // floats per activation row (fits n_ff=19968, multiple of 256!)
 constexpr int TAP_P = 33280;      // floats per tap row (5 * 6656 = 33280)
 constexpr int Q_STRIDE = 1040;    // Act blocks per row (33280 / 32)
-constexpr int MAX_BATCH = 64;     // max prefill chunk rows (1 x M=64 Tensor Core pass -> 2x faster prefill!)
+constexpr int MAX_BATCH = 128;    // two 64-row GEMM tiles in one graph
 constexpr int PAD_ROWS = 16;      // extra dummy rows so padded M=16 reads stay 100% in-bounds
 constexpr int MAX_VERIFY = 16;    // max DFlash2 block / verify rows (1 anchor + 15 drafts)
 constexpr int MAX_DRAFT = 15;     // max proposed tokens per round
 constexpr int MAX_LAYERS = 64;
 constexpr int MAX_DLAYERS = 8;
 constexpr int MAX_TAPS = 8;
-constexpr int SWA_EXTRA = 64;     // rollback safety margin beyond sliding window!
+
 constexpr int SF_CAP = 1024;      // max GPU-filtered candidates per row (0% host fallback on softcap 30!)
 
 #define CU(call)                                                                                   \
@@ -73,12 +73,15 @@ struct W {
     bool spilled = false;
     const byte_t *host_p = nullptr; // pinned host copy (already pre-striped if striped==true!)
     size_t total_bytes = 0;
+    const int *tile_ids = nullptr;
 };
 
 #include "muse_formats.cuh"
 #include "muse_quant.cuh"
 #include "muse_attn.cuh"
 #include "muse_draft.cuh"
+#include "muse_tiles.cuh"
+#include "muse_tc_attn.cuh"
 
 // ============================================================================
 // Fused Logit Scale + Softcap + Row Argmax / Maxval (Target LM Head)
@@ -142,6 +145,11 @@ __global__ void reduce_row_max(const float *part_max, const int *part_best,
 
     float bm = (tid < n_chunks) ? part_max[size_t(row) * n_chunks + tid] : -1e38f;
     int bi = (tid < n_chunks) ? part_best[size_t(row) * n_chunks + tid] : -1;
+    for(int i=tid+256;i<n_chunks;i+=256){
+        float x=part_max[size_t(row)*n_chunks+i];
+        int idx=part_best[size_t(row)*n_chunks+i];
+        if(x>bm || (x==bm && idx<bi)){bm=x;bi=idx;}
+    }
 #pragma unroll
     for (int off = 16; off; off >>= 1) {
         float ov = __shfl_xor_sync(0xffffffff, bm, off);
@@ -357,6 +365,12 @@ struct GraphSlot {
     }
 };
 
+__global__ void remap_draft_top16(int *ids, const int *tiles) {
+    const int i = threadIdx.x;
+    const int id = ids[i];
+    if (id >= 0) ids[i] = tiles[id >> 5] * 32 + (id & 31);
+}
+
 struct Engine {
     MuseConfig cfg;
     int ctx = 65536;
@@ -378,6 +392,7 @@ struct Engine {
     int resident_layers = 0;
     int spilled_layers = 0;
     int has_tc = 0;
+    int batch_rows = 64;
     size_t vram_allocated = 0;
 
     cudaStream_t stream = nullptr;
@@ -496,9 +511,238 @@ struct Engine {
     float *h_q_probs = nullptr;        // [MAX_DRAFT * 16]
 
     // Hot decode/verify (1, 4, 8, 16) + draft propose (4, 8, 16) + M=64 prefill (no-commit, commit)!
+    bool gate_mma[MAX_BATCH+1]={};
+    bool tc_prefill=false;
+    int attn_tile[2]={8,8};
+    bool fused_head[MAX_VERIFY+1]={};
+    void emit_head(int rows,bool fused){
+        if(!fused){
+            dispatch_mm(output_w, norm_buf, act_q, logits_buf, cfg.n_vocab, rows, 0, stream);
+            logit_scale_softcap_max<<<dim3(256, rows), 256, 0, stream>>>(
+                logits_buf, cfg.n_vocab, cfg.logit_scale, cfg.softcap, part_max, part_best);
+            reduce_row_max<<<rows, 256, 0, stream>>>(part_max, part_best, row_max, row_best, 256);
+            return;
+        }
+        // The last FFN is finished. Reuse two idle buffers for tile maxima.
+        int tiles=output_w.m/32;
+        MuseHead h{cfg.logit_scale,cfg.softcap,gate_buf,reinterpret_cast<int*>(up_buf)};
+        switch(rows){
+            case 4:muse_head_q5<4><<<tiles,32,0,stream>>>(output_w,act_q,logits_buf,h);break;
+            case 8:muse_head_q5<8><<<tiles,32,0,stream>>>(output_w,act_q,logits_buf,h);break;
+            case 16:muse_head_q5<16><<<tiles,32,0,stream>>>(output_w,act_q,logits_buf,h);break;
+            default:throw runtime_error("Muse head width");
+        }
+        reduce_row_max<<<rows,256,0,stream>>>(h.maxima,h.indices,row_max,row_best,tiles);
+    }
+    void tune_head(){
+        if(!has_tc || !output_w.striped || output_w.type!=13 || output_w.m!=cfg.n_vocab ||
+           output_w.m/32>P || output_w.m/32<2048 || output_w.m%32) return;
+        vector<Act> x(size_t(output_w.n/32)*ACT_T_STRIDE);
+        unsigned u=707;
+        for(auto &a:x){
+            a.scale=.0001f;
+            for(auto &q:a.q){u=u*1664525u+1013904223u;q=int(u);}
+        }
+        CU(cudaMemcpyAsync(act_q,x.data(),x.size()*sizeof(Act),cudaMemcpyHostToDevice,stream));
+        struct Events {
+            cudaEvent_t a=nullptr,b=nullptr;
+            ~Events(){if(a)cudaEventDestroy(a);if(b)cudaEventDestroy(b);}
+        } tm;
+        CU(cudaEventCreate(&tm.a));CU(cudaEventCreate(&tm.b));
+        for(int rows:{4,8,16}){
+            auto bench=[&](bool fast){
+                CU(cudaEventRecord(tm.a,stream));
+                emit_head(rows,fast);
+                CU(cudaEventRecord(tm.b,stream));CU(cudaEventSynchronize(tm.b));
+                float ms=0;CU(cudaEventElapsedTime(&ms,tm.a,tm.b));return ms;
+            };
+            auto read=[&](){
+                size_t n=size_t(rows)*cfg.n_vocab;
+                vector<unsigned> data(n+2*rows);
+                CU(cudaMemcpy(data.data(),logits_buf,n*4,cudaMemcpyDeviceToHost));
+                CU(cudaMemcpy(data.data()+n,row_max,rows*4,cudaMemcpyDeviceToHost));
+                CU(cudaMemcpy(data.data()+n+rows,row_best,rows*4,cudaMemcpyDeviceToHost));
+                return data;
+            };
+            bench(false);auto ref=read();
+            bench(true);if(read()!=ref)continue;
+            float base[5],fast[5];
+            for(int j=0;j<5;j++){
+                if(j&1){base[j]=bench(false);fast[j]=bench(true);}
+                else{fast[j]=bench(true);base[j]=bench(false);}
+            }
+            sort(base,base+5);sort(fast,fast+5);
+            fused_head[rows]=fast[2]<base[2]*.98f;
+        }
+    }
+    void tune_attention(){
+        // Benchmark scratch is the unused first sliding layer before the first prompt.
+        if(!cfg.swa_pattern[0] || !k_cache[0] || !v_cache[0] || cfg.n_swa<256) return;
+        int start=min(cfg.n_swa,1536);
+        const int count=(start+64)*256;
+        vector<half> data(count);
+        for(int i=0;i<count;i++)data[i]=__float2half(float((i*73+31)%251-125)/128.f);
+        CU(cudaMemcpyAsync(k_cache[0],data.data(),count*sizeof(half),cudaMemcpyHostToDevice,stream));
+        CU(cudaMemcpyAsync(v_cache[0],data.data(),count*sizeof(half),cudaMemcpyHostToDevice,stream));
+        vector<float> q(64*P);
+        for(size_t i=0;i<q.size();i++)q[i]=float(int((i*37+19)%257)-128)/128.f;
+        CU(cudaMemcpyAsync(q_buf,q.data(),q.size()*sizeof(float),cudaMemcpyHostToDevice,stream));
+        CU(cudaMemsetAsync(gate_buf,0,q.size()*sizeof(float),stream));
+        CU(cudaMemcpyAsync(d_pos,&start,sizeof(int),cudaMemcpyHostToDevice,stream));
+        struct Events{
+            cudaEvent_t a=nullptr,b=nullptr;
+            ~Events(){if(a)cudaEventDestroy(a);if(b)cudaEventDestroy(b);}
+        } tm;
+        CU(cudaEventCreate(&tm.a));CU(cudaEventCreate(&tm.b));
+        for(int rows:{8,64}){
+            auto bench=[&](int qt){
+                CU(cudaEventRecord(tm.a,stream));
+                for(int it=0;it<3;++it){
+#define TUNE_Q(Q) case Q: gqa16_flash_prefill<Q><<<dim3(rows/Q,8,2),Q*32,0,stream>>>(q_buf,gate_buf,k_cache[0],v_cache[0],nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,norm_buf,act_q,d_pos,rows,cfg.n_swa,swa_ring,0,1.f/sqrtf(128.f),1);break
+                    switch(qt){TUNE_Q(1);TUNE_Q(2);TUNE_Q(4);TUNE_Q(8);}
+#undef TUNE_Q
+                }
+                CU(cudaEventRecord(tm.b,stream));CU(cudaEventSynchronize(tm.b));
+                float ms=0;CU(cudaEventElapsedTime(&ms,tm.a,tm.b));return ms/3;
+            };
+            float best=1e9f;
+            vector<float> ref(rows*4096),test(ref.size());
+            for(int qt:{8,4,2,1}){
+                bench(qt);
+                float v[3];
+                for(int j=0;j<3;j++)v[j]=bench(qt);
+                sort(v,v+3);
+                CU(cudaMemcpy2D(test.data(),4096*sizeof(float),norm_buf,P*sizeof(float),
+                                4096*sizeof(float),rows,cudaMemcpyDeviceToHost));
+                if(qt==8)ref=test;
+                if(memcmp(test.data(),ref.data(),test.size()*sizeof(float)))continue;
+                if(v[1]<best*0.97f){attn_tile[rows==64]=qt;best=v[1];}
+            }
+        }
+        CU(cudaMemsetAsync(d_pos,0,2*sizeof(int),stream));
+        CU(cudaStreamSynchronize(stream));
+    }
+    void tune_tiles() {
+        if(!has_tc)return;
+#ifdef WIZZA_MUSE_TEST
+        // FP16 probability packing is not bit exact. Test binaries only.
+        tc_prefill = getenv("WIZZA_MUSE_VALIDATE_TC") && string(getenv("WIZZA_MUSE_VALIDATE_TC"))=="1";
+#endif
+        for(int l=0;l<cfg.n_layer;++l){
+            const auto &L=layers[l];
+            if(L.spilled || !muse_gate_shape(L.ffn_gate,L.ffn_up))continue;
+            const W &a=L.ffn_gate, &b=L.ffn_up;
+            // The activation arena is unused until the first prompt.
+            vector<Act> x(size_t(a.n/32)*ACT_T_STRIDE);
+            unsigned state=37;
+            for(auto &u:x){
+                u.scale=0.004f+float(state%13)*.001f;
+                for(int &v:u.q){state=1664525u*state+1013904223u; v=int(state);}
+            }
+            CU(cudaMemcpyAsync(act_q,x.data(),x.size()*sizeof(Act),cudaMemcpyHostToDevice,stream));
+            struct Timers{
+                cudaEvent_t start=nullptr,stop=nullptr;
+                ~Timers(){if(start)cudaEventDestroy(start);if(stop)cudaEventDestroy(stop);}
+            } tm;
+            CU(cudaEventCreate(&tm.start)); CU(cudaEventCreate(&tm.stop));
+            for(int m:{4,8,16,32,64,128}){
+                if (m>batch_rows) break;
+                auto bench=[&](bool fast){
+                    CU(cudaEventRecord(tm.start,stream));
+                    if(fast)muse_gate_launch(a,b,act_q,gate_buf,up_buf,m,stream);
+                    else dispatch_dual_mm(a,b,norm_buf,act_q,gate_buf,up_buf,P,m,0,
+                                         stream,aux,ev_main,ev_aux,P,true);
+                    CU(cudaEventRecord(tm.stop,stream));
+                    CU(cudaEventSynchronize(tm.stop));
+                    float ms=0;
+                    CU(cudaEventElapsedTime(&ms,tm.start,tm.stop));return ms;
+                };
+                vector<float> ref(size_t(m)*a.m*2), test(ref.size());
+                auto read=[&](vector<float>& r){
+                    for(int j=0;j<2;++j)
+                        CU(cudaMemcpy2D(r.data()+j*size_t(m)*a.m,a.m*sizeof(float),
+                             j?up_buf:gate_buf,P*sizeof(float),a.m*sizeof(float),m,cudaMemcpyDeviceToHost));
+                };
+                bench(false);read(ref);bench(true);read(test);
+                if(memcmp(ref.data(),test.data(),ref.size()*sizeof(float))){
+#ifdef WIZZA_MUSE_TEST
+                    int diffs=0;
+                    float err=0;
+                    for(int i=0;i<ref.size();i++)if(ref[i]!=test[i]){
+                        err=max(err,fabsf(ref[i]-test[i]));diffs++;
+                    }
+                    fprintf(stderr,"Mismatch M%d diff %d max %g\n",m,diffs,err);
+#endif
+                    continue;
+                }
+                float t0[5],t1[5];
+                for(int i=0;i<5;++i){
+                    if(i&1){t1[i]=bench(true);t0[i]=bench(false);}
+                    else{t0[i]=bench(false);t1[i]=bench(true);}
+                }
+                sort(t0,t0+5);sort(t1,t1+5);
+                gate_mma[m]=t1[2]<0.97f*t0[2];
+#ifdef WIZZA_MUSE_TEST
+                fprintf(stderr,"Muse tile M%d ref %.4f reg %.4f parity ok pick %d\n",m,t0[2],t1[2],int(gate_mma[m]));
+#endif
+            }
+            break;
+        }
+    }
     GraphSlot g_target_logits[MAX_VERIFY + 1];
     GraphSlot g_propose[MAX_VERIFY + 1];
-    GraphSlot g_prefill64[2];
+    GraphSlot g_prefill[4], g_tree[2];
+    GraphSlot g_short[MAX_VERIFY+1], g_commit[MAX_VERIFY+1];
+    int *draft_tiles = nullptr;
+    bool shortlist = false, tree_arm = false, defer_best = false, tree_pending = false;
+    int tree_pick = -1, tree_rows = 0;
+    static constexpr int short_rows = 65536;
+    // Only speculative logits use the compact head. Target always uses the complete table.
+    int dense_plan(const int *tiles, int n) {
+        shortlist = false;
+        if (!n || !cfg.has_draft || !output_w.striped || cfg.n_vocab <= short_rows) return 0;
+        // Only select whole 32-row tiles with a single-warp head reduction.
+        if (output_w.type==21 || cfg.n_vocab % 32) return 0;
+        if (!tiles || n != short_rows/32) return -1;
+        for (int i=0;i<n;i++)
+            if (tiles[i]<0 || tiles[i]>=cfg.n_vocab/32 || (i && tiles[i]<=tiles[i-1])) return -1;
+        if (!draft_tiles) {
+            size_t available=0,total=0;
+            CU(cudaMemGetInfo(&available,&total));
+            if(available < (64ull<<20)) return 0;
+            draft_tiles=galloc<int>(n);
+        }
+        CU(cudaMemcpyAsync(draft_tiles,tiles,n*sizeof(int),cudaMemcpyHostToDevice,stream));
+        CU(cudaStreamSynchronize(stream));
+        shortlist=true;
+        return 1;
+    }
+    void accept_leaf(int slot, int depth) {
+        // Leaf slots lie strictly after the trunk. Copy only the selected KV row
+        // and its taps before draft injection, including both Q8 scale arrays.
+        int from=pos+slot, to=pos+depth;
+        int fp=from >> KV_PAGE_SHIFT, tp=to >> KV_PAGE_SHIFT;
+        int fi=from & KV_PAGE_MASK, ti=to & KV_PAGE_MASK;
+        const int width=cfg.n_head_kv*cfg.head_dim;
+        auto row=[&](auto *dst,int di,auto *src,int si,int n){
+            CU(cudaMemcpyAsync(dst+size_t(di)*n,src+size_t(si)*n,n*sizeof(*dst),cudaMemcpyDeviceToDevice,stream));
+        };
+        for(int l=0;l<cfg.n_layer;++l){
+            if(cfg.swa_pattern[l]){
+                row(k_cache[l],to%swa_ring,k_cache[l],from%swa_ring,width);
+                row(v_cache[l],to%swa_ring,v_cache[l],from%swa_ring,width);
+            } else if(global_kv_q8){
+                row(k_q8_pages_host[l][tp],ti,k_q8_pages_host[l][fp],fi,width);
+                row(v_q8_pages_host[l][tp],ti,v_q8_pages_host[l][fp],fi,width);
+                row(k_sc_pages_host[l][tp],ti,k_sc_pages_host[l][fp],fi,width/32);
+                row(v_sc_pages_host[l][tp],ti,v_sc_pages_host[l][fp],fi,width/32);
+            } else {
+                row(k_pages_host[l][tp],ti,k_pages_host[l][fp],fi,width);
+                row(v_pages_host[l][tp],ti,v_pages_host[l][fp],fi,width);
+            }
+        }
+        row(tap_buf,depth,tap_buf,slot,TAP_P);
+    }
 
     Engine() {
         for (int i = 0; i < MAX_LAYERS; ++i) {
@@ -511,9 +755,11 @@ struct Engine {
         for (int i = 0; i <= MAX_VERIFY; ++i) {
             g_target_logits[i].clear();
             g_propose[i].clear();
+            g_short[i].clear();
+            g_commit[i].clear();
         }
-        g_prefill64[0].clear();
-        g_prefill64[1].clear();
+        g_tree[0].clear(); g_tree[1].clear();
+        for(auto &graph:g_prefill) graph.clear();
         if (ev_main) cudaEventDestroy(ev_main);
         if (ev_aux) cudaEventDestroy(ev_aux);
         if (ev_io[0]) cudaEventDestroy(ev_io[0]);
@@ -687,12 +933,21 @@ struct Engine {
 
     void init(int context_len) {
         ctx = context_len;
-        swa_ring = cfg.n_swa + SWA_EXTRA;
-        draft_ring = cfg.d_swa + SWA_EXTRA;
+
         int dev = 0, cc_maj = 7;
         CU(cudaGetDevice(&dev));
         CU(cudaDeviceGetAttribute(&cc_maj, cudaDevAttrComputeCapabilityMajor, dev));
         has_tc = (cc_maj >= 8) ? 1 : 0;
+        // Keep the smaller arena for constrained devices and large GGUFs.
+        size_t available=0, total=0, model_bytes=0;
+        wizza::hw::query_physical_free_vram(dev,&available,&total);
+        if (!total) CU(cudaMemGetInfo(&available,&total));
+        for (const auto &tensor: raw_tensors)
+            if (tensor.name != "token_embd.weight") model_bytes+=tensor.bytes;
+        if (has_tc && available > model_bytes && available-model_bytes > (896ull<<20))
+            batch_rows = MAX_BATCH;
+        swa_ring = cfg.n_swa + batch_rows;
+        draft_ring = cfg.d_swa + batch_rows;
         CU(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
         CU(cudaStreamCreateWithFlags(&aux, cudaStreamNonBlocking));
         CU(cudaStreamCreateWithFlags(&io_stream, cudaStreamNonBlocking));
@@ -764,27 +1019,27 @@ struct Engine {
         struct ScopedFree { byte_t *&p; ~ScopedFree() { if (p) cudaFree(p); } } sf_guard{stripe_scratch};
 
         // 3. Allocate fixed activation & output buffers in ONE single scratch arena!
-        h_embd_stage = halloc<byte_t>(size_t(MAX_BATCH) * tok_embd_cpu.bytes);
-        h_pos = halloc<int>(1);
+        h_embd_stage = halloc<byte_t>(size_t(batch_rows) * tok_embd_cpu.bytes);
+        h_pos = halloc<int>(2);
         h_commit_pos = halloc<int>(1);
         h_anchor = halloc<int>(1);
         h_best = halloc<int>(MAX_VERIFY);
 
         auto a256 = [](size_t x) { return (x + 255) & ~size_t(255); };
-        constexpr int A_ROWS = MAX_BATCH + PAD_ROWS;
+        const int A_ROWS = batch_rows + PAD_ROWS;
         int n_groups_d = cfg.n_embd / cfg.d_conv_group;
         dyn_stride = max(2048, ((4 * n_groups_d + 255) / 256) * 256);
-        size_t split_elems = size_t(MAX_BATCH) * cfg.n_head * ATTN_SPLITS_GLOBAL;
+        size_t split_elems = size_t(32) * cfg.n_head * ATTN_SPLITS_GLOBAL;
         size_t split_out_cnt = max(split_elems * cfg.head_dim, size_t(MAX_VERIFY + PAD_ROWS) * P);
         size_t scr_sz = 0;
-        scr_sz += a256(size_t(MAX_BATCH) * tok_embd_cpu.bytes);
+        scr_sz += a256(size_t(batch_rows) * tok_embd_cpu.bytes);
         scr_sz += a256(sizeof(int)) * 2;
-        scr_sz += a256(size_t(MAX_BATCH) * P * sizeof(float)) * 7; // h, q, k, v, gate, up, o
+        scr_sz += a256(size_t(batch_rows) * P * sizeof(float)) * 7; // h, q, k, v, gate, up, o
         scr_sz += a256(size_t(A_ROWS) * P * sizeof(float));        // norm_buf
         scr_sz += a256(size_t(Q_STRIDE) * ACT_T_STRIDE * sizeof(Act));
         scr_sz += a256(split_out_cnt * sizeof(float));
         scr_sz += a256(split_elems * sizeof(float)) * 2;
-        scr_sz += a256(size_t(4) * MAX_BATCH * 512 * sizeof(float));
+        scr_sz += a256(size_t(4) * batch_rows * 512 * sizeof(float));
         scr_sz += a256(size_t(MAX_VERIFY) * cfg.n_vocab * sizeof(float));
         scr_sz += a256(size_t(MAX_VERIFY) * 256 * sizeof(float)) + a256(size_t(MAX_VERIFY) * 256 * sizeof(int));
         scr_sz += a256(size_t(MAX_VERIFY) * sizeof(float)) + a256(size_t(MAX_VERIFY) * sizeof(int));
@@ -797,7 +1052,7 @@ struct Engine {
         scr_sz += (a256(size_t(KV_MAX_PAGES) * sizeof(half *)) * 4 +
                    a256(size_t(KV_MAX_PAGES) * sizeof(int8_t *)) * 2) * size_t(n_global_layers);
         if (cfg.has_draft) {
-            scr_sz += a256(size_t(MAX_BATCH + PAD_ROWS) * TAP_P * sizeof(float));
+            scr_sz += a256(size_t(batch_rows + PAD_ROWS) * TAP_P * sizeof(float));
             scr_sz += a256(size_t(MAX_VERIFY) * dyn_stride * sizeof(float));
             scr_sz += a256(size_t(MAX_DRAFT) * 256 * 16 * sizeof(CandPair));
             scr_sz += a256(size_t(MAX_DRAFT) * 16 * sizeof(int));
@@ -810,22 +1065,22 @@ struct Engine {
         }
         arena_scratch.init(*this, scr_sz + 4096);
 
-        d_embd_stage = arena_scratch.alloc<byte_t>(size_t(MAX_BATCH) * tok_embd_cpu.bytes);
-        d_pos = arena_scratch.alloc<int>(1, 0, stream);
+        d_embd_stage = arena_scratch.alloc<byte_t>(size_t(batch_rows) * tok_embd_cpu.bytes);
+        d_pos = arena_scratch.alloc<int>(2, 0, stream);
         d_anchor = arena_scratch.alloc<int>(1, 0, stream);
-        h_buf = arena_scratch.alloc<float>(size_t(MAX_BATCH) * P);
+        h_buf = arena_scratch.alloc<float>(size_t(batch_rows) * P);
         norm_buf = arena_scratch.alloc<float>(size_t(A_ROWS) * P);
         act_q = arena_scratch.alloc<Act>(size_t(Q_STRIDE) * ACT_T_STRIDE, 0, stream);
-        q_buf = arena_scratch.alloc<float>(size_t(MAX_BATCH) * P);
-        k_buf = arena_scratch.alloc<float>(size_t(MAX_BATCH) * P);
-        v_buf = arena_scratch.alloc<float>(size_t(MAX_BATCH) * P);
-        gate_buf = arena_scratch.alloc<float>(size_t(MAX_BATCH) * P);
-        up_buf = arena_scratch.alloc<float>(size_t(MAX_BATCH) * P);
-        o_buf = arena_scratch.alloc<float>(size_t(MAX_BATCH) * P);
+        q_buf = arena_scratch.alloc<float>(size_t(batch_rows) * P);
+        k_buf = arena_scratch.alloc<float>(size_t(batch_rows) * P);
+        v_buf = arena_scratch.alloc<float>(size_t(batch_rows) * P);
+        gate_buf = arena_scratch.alloc<float>(size_t(batch_rows) * P);
+        up_buf = arena_scratch.alloc<float>(size_t(batch_rows) * P);
+        o_buf = arena_scratch.alloc<float>(size_t(batch_rows) * P);
         split_out = arena_scratch.alloc<float>(split_out_cnt);
         split_m = arena_scratch.alloc<float>(split_elems);
         split_l = arena_scratch.alloc<float>(split_elems);
-        splitk_buf = arena_scratch.alloc<float>(size_t(4) * MAX_BATCH * 512);
+        splitk_buf = arena_scratch.alloc<float>(size_t(4) * batch_rows * 512);
         logits_buf = arena_scratch.alloc<float>(size_t(MAX_VERIFY) * cfg.n_vocab);
         part_max = arena_scratch.alloc<float>(size_t(MAX_VERIFY) * 256);
         part_best = arena_scratch.alloc<int>(size_t(MAX_VERIFY) * 256);
@@ -870,7 +1125,7 @@ struct Engine {
 
         // 5. Upload DFlash2 draft weights in ONE single Draft Weight Arena (+ zero-copy selector tables!)
         if (cfg.has_draft) {
-            tap_buf = arena_scratch.alloc<float>(size_t(MAX_BATCH + PAD_ROWS) * TAP_P);
+            tap_buf = arena_scratch.alloc<float>(size_t(batch_rows + PAD_ROWS) * TAP_P);
             d_h_buf = h_buf;
             d_conv_buf = split_out;
             d_embd_out = norm_buf;
@@ -1063,6 +1318,9 @@ struct Engine {
 
         raw_tensors.clear();
         raw_tensors.shrink_to_fit();
+        tune_tiles();
+        tune_head();
+        tune_attention();
         initialized = true;
     }
 
@@ -1221,12 +1479,37 @@ struct Engine {
             // Cooperative Flash Prefill (8Q x 32K, fused gate+quant) for wide batches & SWA verify;
             // Split-K Flash-Decoding for decode and long-context global verify!
             bool wo_fp = is_fp_type(wo.type);
-            if (rows >= 32 || (is_swa && rows >= 8)) {
-                gqa16_flash_prefill<<<dim3((rows + 7) / 8, cfg.n_head_kv * 4, cfg.n_head_kv), 256, 0, stream>>>(
+            if(tc_prefill && rows==64 && !compute_logits) {
+                muse_tc_prefill<<<dim3((rows+3)/4,cfg.n_head_kv),128,0,stream>>>(
+                    q_buf,gate_buf,k_cache[il],v_cache[il],k_pages_dev[il],v_pages_dev[il],
+                    k_q8_pages_dev[il],v_q8_pages_dev[il],k_sc_pages_dev[il],v_sc_pages_dev[il],
+                    norm_buf,act_q,d_pos,rows,is_swa?cfg.n_swa:0,is_swa?swa_ring:0,
+                    use_q8,kq_scale,int(wo_fp));
+            } else if (rows >= 32 || (is_swa && rows >= 8 && !tree_pending)) {
+                // The sliding window and global Q8 workload have different reuse.
+                int qt=attn_tile[rows>=32];
+                switch(qt){
+                case 1: gqa16_flash_prefill<1><<<dim3(rows,cfg.n_head_kv*4,cfg.n_head_kv),32,0,stream>>>(
                     q_buf, gate_buf, k_cache[il], v_cache[il], k_pages_dev[il], v_pages_dev[il],
                     k_q8_pages_dev[il], v_q8_pages_dev[il], k_sc_pages_dev[il], v_sc_pages_dev[il],
                     norm_buf, act_q, d_pos, rows, is_swa ? cfg.n_swa : 0, is_swa ? swa_ring : 0,
-                    use_q8, kq_scale, int(wo_fp));
+                    use_q8, kq_scale, int(wo_fp)); break;
+                case 2: gqa16_flash_prefill<2><<<dim3((rows+1)/2,cfg.n_head_kv*4,cfg.n_head_kv),64,0,stream>>>(
+                    q_buf, gate_buf, k_cache[il], v_cache[il], k_pages_dev[il], v_pages_dev[il],
+                    k_q8_pages_dev[il], v_q8_pages_dev[il], k_sc_pages_dev[il], v_sc_pages_dev[il],
+                    norm_buf, act_q, d_pos, rows, is_swa ? cfg.n_swa : 0, is_swa ? swa_ring : 0,
+                    use_q8, kq_scale, int(wo_fp)); break;
+                case 4: gqa16_flash_prefill<4><<<dim3((rows+3)/4,cfg.n_head_kv*4,cfg.n_head_kv),128,0,stream>>>(
+                    q_buf, gate_buf, k_cache[il], v_cache[il], k_pages_dev[il], v_pages_dev[il],
+                    k_q8_pages_dev[il], v_q8_pages_dev[il], k_sc_pages_dev[il], v_sc_pages_dev[il],
+                    norm_buf, act_q, d_pos, rows, is_swa ? cfg.n_swa : 0, is_swa ? swa_ring : 0,
+                    use_q8, kq_scale, int(wo_fp)); break;
+                case 8: gqa16_flash_prefill<8><<<dim3((rows+7)/8,cfg.n_head_kv*4,cfg.n_head_kv),256,0,stream>>>(
+                    q_buf, gate_buf, k_cache[il], v_cache[il], k_pages_dev[il], v_pages_dev[il],
+                    k_q8_pages_dev[il], v_q8_pages_dev[il], k_sc_pages_dev[il], v_sc_pages_dev[il],
+                    norm_buf, act_q, d_pos, rows, is_swa ? cfg.n_swa : 0, is_swa ? swa_ring : 0,
+                    use_q8, kq_scale, int(wo_fp)); break;
+                }
             } else {
                 int n_splits = is_swa ? ATTN_SPLITS_SWA : ATTN_SPLITS_GLOBAL;
                 gqa16_flash_split<<<dim3(n_splits, cfg.n_head_kv, rows), 256, 0, stream>>>(
@@ -1248,7 +1531,9 @@ struct Engine {
                 nullptr, -1, 0, cfg.n_embd, cfg.post_eps, cfg.rms_eps, int(ffn_fp));
 
             // Fused dual (ffn_gate, ffn_up) in ONE grid launch (zero fork/join stream barriers!)
-            dispatch_dual_mm(fg, fu, norm_buf, act_q, gate_buf, up_buf, P, rows, 0,
+            if(gate_mma[rows] && muse_gate_shape(fg,fu))
+                muse_gate_launch(fg,fu,act_q,gate_buf,up_buf,rows,stream);
+            else dispatch_dual_mm(fg, fu, norm_buf, act_q, gate_buf, up_buf, P, rows, 0,
                              stream, aux, ev_main, ev_aux, P, has_tc != 0);
 
             // Fused SwiGLU + quant
@@ -1292,10 +1577,7 @@ struct Engine {
         }
 
         if (compute_logits) {
-            dispatch_mm(output_w, norm_buf, act_q, logits_buf, cfg.n_vocab, rows, 0, stream);
-            logit_scale_softcap_max<<<dim3(256, rows), 256, 0, stream>>>(
-                logits_buf, cfg.n_vocab, cfg.logit_scale, cfg.softcap, part_max, part_best);
-            reduce_row_max<<<rows, 256, 0, stream>>>(part_max, part_best, row_max, row_best, 256);
+            emit_head(rows, fused_head[rows]);
         }
     }
 
@@ -1420,19 +1702,24 @@ struct Engine {
 
         // Run shared target lm_head on main stream AND tiny selector_hidden on aux stream simultaneously!
         // With transposed Act[group][token], act_q + 1 skips anchor row 0 across ALL groups!
-        dispatch_mm(output_w, d_embd_out + P, act_q + 1, logits_buf, cfg.n_vocab, n_draft, 0, stream);
+        W head = output_w;
+        if (shortlist) { head.m=short_rows; head.tile_ids=draft_tiles; }
+        dispatch_mm(head, d_embd_out + P, act_q + 1, logits_buf, head.m, n_draft, 0, stream);
         dispatch_mm(d_sel_hidden, d_embd_out + P, act_q + 1, gate_buf, P, n_draft, 0, aux);
 
         // Exact 2-stage GPU Top-16 on draft logits (NO logit_scale or softcap on Muse DFlash2!)
-        top16_stage1<<<dim3(256, n_draft), 256, 0, stream>>>(logits_buf, d_top16_s1, cfg.n_vocab);
+        top16_stage1<<<dim3(256, n_draft), 256, 0, stream>>>(logits_buf, d_top16_s1, head.m);
         top16_stage2<<<dim3(1, n_draft), 256, 0, stream>>>(d_top16_s1, d_cand_ids, d_unary, 256);
+        if (shortlist) remap_draft_top16<<<1,16*n_draft,0,stream>>>(d_cand_ids,draft_tiles);
 
         CU(cudaEventRecord(ev_aux, aux));
         CU(cudaStreamWaitEvent(stream, ev_aux, 0));
 
-        // Pairwise Transition Scorer on GPU
+        // up_buf is dead after the last draft FFN, before target verification.
+        static_assert(MAX_BATCH * P >= 15 * 16 * 256, "selector workspace");
+        gather_selector_next<<<n_draft*16,256,0,stream>>>(d_sel_next,d_cand_ids,up_buf);
         dflash2_selector_score<<<dim3(n_draft, 16), 256, 0, stream>>>(
-            d_sel_prev, d_sel_next, gate_buf, d_cand_ids, d_unary, d_anchor, d_scores, n_draft);
+            d_sel_prev, up_buf, gate_buf, d_cand_ids, d_unary, d_anchor, d_scores, n_draft);
     }
 
     void stage_tokens_and_pos(const int *toks, int n, int cur_pos, const int *anchor = nullptr) {
@@ -1446,8 +1733,9 @@ struct Engine {
             memcpy(h_embd_stage + size_t(i) * rb, tok_embd_cpu.p + size_t(tid) * rb, rb);
         }
         *h_pos = cur_pos;
+        h_pos[1] = int(tree_arm);
         CU(cudaMemcpyAsync(d_embd_stage, h_embd_stage, size_t(n) * rb, cudaMemcpyHostToDevice, stream));
-        CU(cudaMemcpyAsync(d_pos, h_pos, sizeof(int), cudaMemcpyHostToDevice, stream));
+        CU(cudaMemcpyAsync(d_pos, h_pos, 2*sizeof(int), cudaMemcpyHostToDevice, stream));
         if (anchor) {
             *h_anchor = *anchor;
             CU(cudaMemcpyAsync(d_anchor, h_anchor, sizeof(int), cudaMemcpyHostToDevice, stream));
@@ -1475,6 +1763,8 @@ struct Engine {
     }
 
     void reset() {
+        tree_arm = defer_best = tree_pending = false;
+        tree_pick = -1;
         pos = 0;
         draft_pos = 0;
         for (auto &s : snaps) s.valid = false;
@@ -1523,6 +1813,8 @@ struct Engine {
             throw runtime_error("Muse prefix snapshot unavailable");
         sync_stream();
         if (io_stream) CU(cudaStreamSynchronize(io_stream));
+        tree_arm = tree_pending = defer_best = false;
+        tree_pick = -1;
         const PrefixSnap &s = snaps[slot];
         size_t rows = size_t(min(s.pos, swa_ring));
         size_t elems = rows * size_t(cfg.n_head_kv) * size_t(cfg.head_dim);
@@ -1583,17 +1875,20 @@ struct Engine {
     //   verify == 1  (DFlash2 verify): runs n <= MAX_VERIFY rows with logits, does NOT advance pos yet!
     void run_batch(const int *toks, int n, int verify, int *out_best, float *out_logits) {
         bool do_logits = (verify > 0);
-        if (n < 1 || n > (do_logits ? MAX_VERIFY : MAX_BATCH))
+        if (n < 1 || n > (do_logits ? MAX_VERIFY : batch_rows))
             throw runtime_error("Invalid batch size: " + to_string(n));
         if (pos + n > ctx) throw runtime_error("Context limit exceeded in batch");
         ensure_global_pages(pos + n);
+        if (tree_arm && (!do_logits || (n!=8 && n!=16) || !cfg.has_draft))
+            throw runtime_error("Invalid Muse branch geometry");
         stage_tokens_and_pos(toks, n, pos);
+        tree_rows = n; tree_pending = tree_arm; tree_arm = false; tree_pick=-1;
         if (do_logits) {
             bool can_graph = (n == 1 || n == 4 || n == 8 || n == 16);
-            launch_or_capture(g_target_logits[n], can_graph, [&] { emit_target_forward(n, true); });
-        } else if (n == MAX_BATCH && spilled_layers == 0) {
+            launch_or_capture(tree_pending ? g_tree[n==16] : g_target_logits[n], can_graph, [&] { emit_target_forward(n, true); });
+        } else if ((n == 64 || n == 128) && spilled_layers == 0) {
             int gi = (verify == 0 && cfg.has_draft) ? 1 : 0;
-            launch_or_capture(g_prefill64[gi], true, [&] {
+            launch_or_capture(g_prefill[gi+(n==128 ? 2 : 0)], true, [&] {
                 emit_target_forward(n, false);
                 if (gi == 1) emit_draft_commit(n);
             });
@@ -1612,6 +1907,10 @@ struct Engine {
             pos += n;
             return;
         }
+        // GPU sampling immediately consumes logits on this stream. Skip the
+        // redundant row-best D2H and first barrier for sampled verification.
+        if (defer_best && !out_logits) { defer_best=false; return; }
+        defer_best=false;
         if (out_best) {
             CU(cudaMemcpyAsync(h_best, row_best, size_t(n) * sizeof(int), cudaMemcpyDeviceToHost, stream));
         }
@@ -1627,12 +1926,20 @@ struct Engine {
     void commit(int n_accepted) {
         if (n_accepted < 1 || n_accepted > MAX_VERIFY)
             throw runtime_error("Invalid commit count: " + to_string(n_accepted));
+        if (tree_pending) {
+            if (n_accepted > 4) throw runtime_error("Branch exceeds trunk");
+            if (tree_pick >= 4) {
+                if (n_accepted != 1+leaf_depth(tree_pick)) throw runtime_error("Mismatched branch depth");
+                accept_leaf(tree_pick,n_accepted-1);
+            }
+            tree_pending=false; tree_pick=-1;
+        }
         if (cfg.has_draft) {
             CU(cudaEventSynchronize(ev_commit));
             *h_commit_pos = pos;
             CU(cudaMemcpyAsync(d_pos, h_commit_pos, sizeof(int), cudaMemcpyHostToDevice, stream));
             CU(cudaEventRecord(ev_commit, stream));
-            emit_draft_commit(n_accepted);
+            launch_or_capture(g_commit[n_accepted], n_accepted<=4, [&]{emit_draft_commit(n_accepted);});
             draft_pos = pos + n_accepted;
         }
         pos += n_accepted;
@@ -1651,7 +1958,7 @@ struct Engine {
         stage_tokens_and_pos(toks, B, pos, &anchor_tok);
 
         bool can_graph = (B == 4 || B == 8 || B == 16);
-        launch_or_capture(g_propose[B], can_graph, [&] { emit_draft_propose(B); });
+        launch_or_capture(shortlist ? g_short[B] : g_propose[B], can_graph, [&] { emit_draft_propose(B); });
 
         bool sampled_draft = (temp > 0.f);
         if (sampled_draft && u_rand) {
@@ -1694,7 +2001,7 @@ struct Engine {
         stage_tokens_and_pos(toks, B, pos, &anchor_tok);
 
         bool can_graph = (B == 4 || B == 8 || B == 16);
-        launch_or_capture(g_propose[B], can_graph, [&] { emit_draft_propose(B); });
+        launch_or_capture(shortlist ? g_short[B] : g_propose[B], can_graph, [&] { emit_draft_propose(B); });
 
         CU(cudaMemcpyAsync(h_cand_ids, d_cand_ids, size_t(n_draft) * 16 * sizeof(int),
                            cudaMemcpyDeviceToHost, stream));
@@ -1749,7 +2056,8 @@ static thread_local string g_last_err;
 
 API int ms_abi() { return 1; }
 API int ms_max_draft() { return MAX_DRAFT; }
-API int ms_max_batch() { return MAX_BATCH; }
+API int ms_max_batch() { return 64; } // legacy clients
+API int ms_dense_batch(Engine *p) { return p && !p->spilled_layers ? p->batch_rows : 64; }
 API int ms_has_tc(Engine *p) { return p ? p->has_tc : 0; }
 API const char *ms_error() { return g_last_err.c_str(); }
 
@@ -1850,6 +2158,26 @@ API int ms_sample_filter(Engine *p, int rows, float temp, int top_k, float min_p
     TRY(p->sample_filter(rows, temp, top_k, min_p, need_sum, counts, sums, ids, vals); return 0;)
 }
 
+API int ms_dense_tiles(Engine *p){
+    int mask=0;
+    for(int j=2;j<=7;j++) if(p->gate_mma[1<<j]) mask |= 1<<j;
+    for(int m:{4,8,16}) if(p->fused_head[m]) mask |= m<<16;
+    return mask | (p->attn_tile[0]<<8) | (p->attn_tile[1]<<12);
+}
+API int ms_dense_plan(Engine *p,const int *tiles,int n) {
+    TRY(return p->dense_plan(tiles,n);)
+}
+API int ms_dense_max_tree() {return 16;}
+API int ms_dense_verify(Engine *p,int branch,int defer) {
+    if (!p || (branch && !p->cfg.has_draft)) return -1;
+    p->tree_arm = branch!=0; p->defer_best = defer!=0;
+    return 0;
+}
+API int ms_dense_leaf(Engine *p,int slot) {
+    if (!p || !p->tree_pending || slot<4 || slot>=p->tree_rows) return -1;
+    p->tree_pick=slot;
+    return 0;
+}
 API int ms_info(Engine *p, int64_t *out6) {
     if (!out6) return -1;
     out6[0] = p->resident_layers;
@@ -1945,6 +2273,7 @@ API int ms_top16_probe(int vocab, int rows, const float *logits, int *out_ids, f
 }
 
 API int ms_profile_ops(Engine *p, int rows, float *out8_ms) {
+    if(!p || !out8_ms || rows<1 || rows>MAX_VERIFY) return -1;
     TRY(
         // Times [qkvg, attn, wo, ffn_gu, swiglu, ffn_down, output_w, full_step] in ms (layer 4 = typical IQ2_XS layer!)
         cudaEvent_t ev[9];

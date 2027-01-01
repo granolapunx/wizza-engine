@@ -41,7 +41,7 @@ const assets=new Map([['/',path.join(root,'web/index.html')]]);
 for(const name of ['app.js','scene.js','attachments.js','chat-render.js','styles.css','inter-latin.woff2','wizza.svg','favicon.svg','flux.png','ascii_art.js'])
   assets.set('/wizza-assets/'+name,path.join(root,'web',name));
 for(const name of ['desktop.js','desktop.css']) assets.set('/'+name,path.join(desk,name));
-for(const name of ['frame.js','frame.css','models.js','models.css','harness.js','workspace.js','workspace.css','tools-ui.js','tools-ui.css','preferences.js','preferences.css','integrations.js','integrations.css'])assets.set('/'+name,path.join(__dirname,name));
+for(const name of ['frame.js','frame.css','models.js','models.css','harness.js','workspace.js','workspace.css','tools-ui.js','tools-ui.css','preferences.js','preferences.css','integrations.js','integrations.css','motion.css','motion.js'])assets.set('/'+name,path.join(__dirname,name));
 const mime={'.js':'application/javascript','.css':'text/css','.html':'text/html','.woff2':'font/woff2','.svg':'image/svg+xml','.png':'image/png'};
 function substitute(src,word,withText){
   if(!src.includes(word))throw Error('Incompatible Wizza Studio adapter: '+word);
@@ -54,7 +54,7 @@ function readAsset(route,file){
     .replace('<div class="bottom"><button data-settings','<div class="bottom"><button id="preferencesTab" class="nav-tab" data-view="preferences"')
     .replace('<section class="view-pane active empty" id="view-chat">','<section class="view-pane" id="view-preferences" aria-label="Settings"></section>$&')
     .replace('</head>',
-    '<link rel="stylesheet" href="/desktop.css"><link rel="stylesheet" href="/frame.css"><script defer src="/desktop.js"></script><link rel="stylesheet" href="/models.css"><script defer src="/frame.js"></script><script defer src="/models.js"></script><link rel="stylesheet" href="/workspace.css"><script defer src="/harness.js"></script><link rel="stylesheet" href="/tools-ui.css"><script defer src="/tools-ui.js"></script><script defer src="/workspace.js"></script><link rel="stylesheet" href="/preferences.css"><script defer src="/preferences.js"></script><link rel="stylesheet" href="/integrations.css"><script defer src="/integrations.js"></script></head>');
+    '<link rel="stylesheet" href="/desktop.css"><link rel="stylesheet" href="/frame.css"><script defer src="/desktop.js"></script><link rel="stylesheet" href="/models.css"><script defer src="/frame.js"></script><script defer src="/models.js"></script><link rel="stylesheet" href="/workspace.css"><script defer src="/harness.js"></script><link rel="stylesheet" href="/tools-ui.css"><script defer src="/tools-ui.js"></script><script defer src="/workspace.js"></script><link rel="stylesheet" href="/preferences.css"><script defer src="/preferences.js"></script><link rel="stylesheet" href="/integrations.css"><script defer src="/integrations.js"></script><link rel="stylesheet" href="/motion.css"><script defer src="/motion.js"></script></head>');
   if(route==='/desktop.js')return substitute(fs.readFileSync(file,'utf8'),'window.chrome.webview','window.wizzaHost');
   if(route==='/wizza-assets/attachments.js')return substitute(fs.readFileSync(file,'utf8'),'async function add(selection) {',
     'async function add(selection) { if(local() && !await window.desktopFiles(selection)) return;');

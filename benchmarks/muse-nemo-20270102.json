@@ -1,0 +1,209 @@
+{
+  "platform": "Windows x64",
+  "gpu": "NVIDIA GeForce RTX 4070 SUPER 12 GB",
+  "cpu": "AMD Ryzen 9 7900",
+  "ramGiB": 64,
+  "suite": "Seven English tasks per model. Warmup excluded. Each task uses its final attempt. Decode excludes the first token. NemoChonk output includes thinking. A length finish means the response hit the benchmark limit.",
+  "models": [
+    {
+      "id": "mistral",
+      "title": "NemoChonk Nano",
+      "quant": "UD-IQ2_XXS",
+      "context": 128,
+      "date": "2027-01-02",
+      "source": "English suite",
+      "profile": "95B A7B",
+      "firstInPrefill": true,
+      "kvType": "Q8_0",
+      "draft": "DFlash2",
+      "includesThinking": true,
+      "reasoningEffort": "low",
+      "draftWindow": "3 adaptive",
+      "decodeDigits": 2,
+      "runs": [
+        {
+          "task": "Coding",
+          "read": 125,
+          "output": 5726,
+          "firstMs": 422,
+          "finish": "stop",
+          "maxTokens": 6144,
+          "attempts": 2,
+          "prefillMs": 421.6,
+          "decodeMs": 68992.5,
+          "thinkingTokens": 4513
+        },
+        {
+          "task": "Structured JSON",
+          "read": 143,
+          "output": 3483,
+          "firstMs": 455,
+          "finish": "stop",
+          "maxTokens": 4400,
+          "attempts": 1,
+          "prefillMs": 455.1,
+          "decodeMs": 23890.2,
+          "thinkingTokens": 647
+        },
+        {
+          "task": "Math",
+          "read": 157,
+          "output": 2800,
+          "firstMs": 472,
+          "finish": "length",
+          "maxTokens": 2800,
+          "attempts": 1,
+          "prefillMs": 471.9,
+          "decodeMs": 28046.1,
+          "thinkingTokens": 2159
+        },
+        {
+          "task": "Reasoning",
+          "read": 160,
+          "output": 3517,
+          "firstMs": 428,
+          "finish": "stop",
+          "maxTokens": 6144,
+          "attempts": 2,
+          "prefillMs": 427.8,
+          "decodeMs": 44226.4,
+          "thinkingTokens": 2529
+        },
+        {
+          "task": "Explanation",
+          "read": 69,
+          "output": 2136,
+          "firstMs": 338,
+          "finish": "stop",
+          "maxTokens": 2800,
+          "attempts": 1,
+          "prefillMs": 338.2,
+          "decodeMs": 25032.2,
+          "thinkingTokens": 1555
+        },
+        {
+          "task": "Writing",
+          "read": 61,
+          "output": 1906,
+          "firstMs": 401,
+          "finish": "stop",
+          "maxTokens": 2800,
+          "attempts": 1,
+          "prefillMs": 400.6,
+          "decodeMs": 21084.7,
+          "thinkingTokens": 1379
+        },
+        {
+          "task": "Long prompt",
+          "read": 14926,
+          "output": 2057,
+          "firstMs": 13173,
+          "finish": "stop",
+          "maxTokens": 2800,
+          "attempts": 1,
+          "prefillMs": 13173.1,
+          "decodeMs": 30581.6,
+          "thinkingTokens": 1775
+        }
+      ],
+      "pooledDecode": 89.38,
+      "pooledPrefill": 996.99
+    },
+    {
+      "id": "muse",
+      "title": "Muse Glimmer 1.5",
+      "quant": "IQ2_S",
+      "context": 256,
+      "date": "2027-01-02",
+      "source": "English suite",
+      "profile": "30B",
+      "firstInPrefill": true,
+      "kvType": "Q8_0",
+      "draft": "DFlash2",
+      "includesThinking": false,
+      "placement": "52/52 layers on GPU",
+      "decodeDigits": 2,
+      "runs": [
+        {
+          "task": "Coding",
+          "read": 133,
+          "output": 1024,
+          "firstMs": 208,
+          "finish": "length",
+          "maxTokens": 1024,
+          "attempts": 1,
+          "prefillMs": 207.7,
+          "decodeMs": 7449.2
+        },
+        {
+          "task": "Structured JSON",
+          "read": 192,
+          "output": 2049,
+          "firstMs": 361,
+          "finish": "stop",
+          "maxTokens": 2800,
+          "attempts": 1,
+          "prefillMs": 360.5,
+          "decodeMs": 6237.8
+        },
+        {
+          "task": "Math",
+          "read": 206,
+          "output": 896,
+          "firstMs": 342,
+          "finish": "length",
+          "maxTokens": 896,
+          "attempts": 1,
+          "prefillMs": 341.7,
+          "decodeMs": 7354.8
+        },
+        {
+          "task": "Reasoning",
+          "read": 166,
+          "output": 896,
+          "firstMs": 270,
+          "finish": "length",
+          "maxTokens": 896,
+          "attempts": 1,
+          "prefillMs": 269.5,
+          "decodeMs": 12918.6
+        },
+        {
+          "task": "Explanation",
+          "read": 115,
+          "output": 960,
+          "firstMs": 203,
+          "finish": "length",
+          "maxTokens": 960,
+          "attempts": 1,
+          "prefillMs": 202.9,
+          "decodeMs": 14528.1
+        },
+        {
+          "task": "Writing",
+          "read": 108,
+          "output": 1024,
+          "firstMs": 225,
+          "finish": "length",
+          "maxTokens": 1024,
+          "attempts": 1,
+          "prefillMs": 225.1,
+          "decodeMs": 10725.5
+        },
+        {
+          "task": "Long prompt",
+          "read": 14639,
+          "output": 512,
+          "firstMs": 28664,
+          "finish": "length",
+          "maxTokens": 512,
+          "attempts": 1,
+          "prefillMs": 28664.5,
+          "decodeMs": 5994.1
+        }
+      ],
+      "pooledDecode": 112.78,
+      "pooledPrefill": 513.98
+    }
+  ]
+}

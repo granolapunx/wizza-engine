@@ -27,6 +27,10 @@ exports.run=async win=>{
   }
   await until("document.querySelector('#listLocal')?.children.length>0");
   note(await js('document.body.innerText.slice(0,200).replaceAll("\\n"," ")'));
+  if(process.argv.includes('--motion-check')){
+    await require('./motion-check.cjs').run(win,note);
+    note('PASS');win.close();return;
+  }
   if(process.argv.includes('--live-metrics-check')){
     await js("("+function setup(){
       const real=window.fetch;

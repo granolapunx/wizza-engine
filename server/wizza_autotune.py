@@ -1361,8 +1361,43 @@ def _auto_tune_qwen4_native(
     draft_env = str((cfg.get("env") or {}).get("WIZZA_QWEN4_DFLASH2",
                     os.getenv("WIZZA_QWEN4_DFLASH2", ""))).strip().lower()
     disable_draft = bool(cfg.get("disable_qwen_draft")) or draft_env in ("off","false","no","0")
+    draft_reason = ""
+    deferred_pack = None
+    if not is_flash:
+        # Resolve once before host inspection, including re-opening old AUTO
+        # presets with absent, stale or still-unpacked sidecars.
+        tools_dir = str(Path(__file__).resolve().parents[1] / "tools")
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        import wizza_qwen4 as q4
+        custom = _resolve_model_path(cfg.get("dflash2_pack"), wizza_root)
+        stock = fam_dir / "dflash2" / "dflash2-q4.pack"
+        external = custom is not None and custom.resolve() != stock.resolve()
+        assets, draft_reason = q4.startup_assets(
+            wizza_root, _library.library(wizza_root), draft=not disable_draft and not external)
+        if not prof and assets["expert_profile"]:
+            prof = str(assets["expert_profile"])
+        if not disable_draft:
+            if external:
+                # Keep a caller-specified path for later resolution. Never
+                # silently substitute stock weights for a missing custom file.
+                deferred_pack = cfg["dflash2_pack"]
+                assets["dflash2_path"] = custom if q4.valid_draft(custom) else None
+            vocab = _resolve_model_path(dv_path, wizza_root)
+            if vocab and vocab.is_file() and vocab.resolve() != (fam_dir / "draft_vocab.bin").resolve():
+                assets["draft_vocab"] = vocab if q4.valid_vocab(vocab) else None
+            df_pack, dv_path = assets["dflash2_path"], assets["draft_vocab"]
+            if not draft_reason and pack_dir:
+                df_pack, dv_path, draft_reason = q4.resolve_draft(
+                    wizza_root, _resolve_model_path(pack_dir, wizza_root) / "tokenizer", assets)
+            if draft_reason or not df_pack or not dv_path:
+                draft_reason = draft_reason or "incomplete DFlash2 files"
+                warnings.append(f"Qwen4 Direct · {draft_reason}")
+                disable_draft = True
+            else:
+                df_pack, dv_path = str(df_pack), str(dv_path)
     if disable_draft:
-        df_pack = None
+        df_pack = dv_path = None
     label = f"Wizza {'FlashNext' if is_flash else 'Qwen4'} CUDA · {'DFlash2' if df_pack else 'Direct'}{' · AutoPack' if pack_dir else ''}"
     cfg = dict(cfg)
     env = {str(k): str(v) for k, v in (cfg.get("env") or {}).items()}
@@ -1415,8 +1450,9 @@ def _auto_tune_qwen4_native(
         full_attention_interval=getattr(spec, "full_attention_interval", 4),
         pack_dir=pack_dir,
         expert_profile=prof,
-        dflash2_pack=df_pack,
+        dflash2_pack=deferred_pack or df_pack,
         disable_qwen_draft=disable_draft,
+        draft_reason=draft_reason,
         auto_tune=enabled,
         draft_vocab=dv_path,
         qwen4_native_ctx=req_ctx,
@@ -1431,7 +1467,8 @@ def _auto_tune_qwen4_native(
     )
     changes.append(
         f"100% Wizza Native {fam_tag} CUDA ({trunk}L, profile={rtx_profile}) · "
-        f"{'AutoPack BF16-Vec8 · ' if pack_dir else ''}30 formats · M16 verify + CPU overlap"
+        f"{'AutoPack BF16-Vec8 · ' if pack_dir else ''}30 formats · "
+        + (f"M{env.get('WIZZA_RTX_TARGET_ROWS', '16')} verify + CPU overlap" if df_pack else "target only")
     )
     rep = AutoTuneReport(
         enabled=enabled,
@@ -1445,8 +1482,8 @@ def _auto_tune_qwen4_native(
         kv_mode=({"int8":"int8","auto-int8":"auto-int8"}.get(os.getenv("WIZZA_Q4_KV",""),"int8")
                  if os.getenv("WIZZA_Q4_PIPELINE") == "1" else "int8"),
         max_context=req_ctx,
-        prefill_chunk="auto:16384" if is_flash else "auto:24576",
-        prefill_ring=f"RTX-{rtx_profile.upper()} M{env.get('WIZZA_RTX_TARGET_ROWS', '16')}",
+        prefill_chunk=("auto:8192" if vram_gib < 11 else ("auto:16384" if is_flash else "auto:24576")),
+        prefill_ring=(f"RTX-{rtx_profile.upper()} M{env.get('WIZZA_RTX_TARGET_ROWS', '16')}" if df_pack else "Direct"),
         drafter_label=label,
         gdn_tc_label=f"GDN-TC NP={env.get('WIZZA_GDN_TC_NP', '2')} + V3 Union",
         ple_io=ple_label,
@@ -1568,8 +1605,12 @@ def _auto_tune_universal_gguf(
                        os.getenv("WIZZA_NEMO_AUTOPACK", "1").strip().lower() in ("0", "off", "false", "no"))
         nemo_env = {str(k): str(v) for k, v in (cfg.get("env") or {}).items()}
         nemo_env.setdefault("WIZZA_RTX_PROFILE", os.getenv("WIZZA_RTX_PROFILE") or "micro")
+        nemo_env.setdefault("WIZZA_NEMO_KV", os.getenv("WIZZA_NEMO_KV") or "auto")
+        nemo_env.setdefault("WIZZA_NEMO_LOOKAHEAD", os.getenv("WIZZA_NEMO_LOOKAHEAD") or "0")
         nemo_env.setdefault("WIZZA_NEMO_PREFILL_MAX", os.getenv("WIZZA_NEMO_PREFILL_MAX") or "32")
+        nemo_env.setdefault("WIZZA_NEMO_STREAM_PREFILL", os.getenv("WIZZA_NEMO_STREAM_PREFILL") or "auto")
         nemo_env.setdefault("WIZZA_NEMO_CPU_SPLIT", os.getenv("WIZZA_NEMO_CPU_SPLIT") or "auto")
+        nemo_env.setdefault("WIZZA_NEMO_SUFFIX_CHAIN", os.getenv("WIZZA_NEMO_SUFFIX_CHAIN") or "0")
         cfg.update(nemo_race=race, nemo_verify_pack=verify_only, nemo_runtime="wizza-nano-1",
                    nemo_hardware=[primary.name, primary.uuid, primary.cc, primary.vram_total_mib,
                                   primary.vram_free_mib // 2048, primary.pcie_gen, primary.pcie_width,
@@ -1578,14 +1619,20 @@ def _auto_tune_universal_gguf(
                    nemo_target=str(model_path), nemo_draft=draft, max_context=ctx,
                    rtx_profile=nemo_env["WIZZA_RTX_PROFILE"], env=nemo_env,
                    drafter_label=label, args=["-m", str(model_path), "-c", str(ctx)])
-        changes.append(f"Wizza Nano (profile={nemo_env['WIZZA_RTX_PROFILE']}) · wide prefill {nemo_env['WIZZA_NEMO_PREFILL_MAX']} · CUDA graphs · FP16 KV · multi-CPU split")
+        kv_desc = "Q8_0/auto KV" if nemo_env["WIZZA_NEMO_KV"] == "auto" else f"{nemo_env['WIZZA_NEMO_KV'].upper()} KV"
+        pf_disp = nemo_env["WIZZA_NEMO_STREAM_PREFILL"]
+        if pf_disp == "auto":
+            # The CUDA loader finalizes this ceiling after allocating the target.
+            ceiling = 1024 if primary.vram_total_gib < 11 else (4096 if ctx >= 6144 else 2048)
+            pf_disp = f"auto (up to {min(ceiling,ctx)})"
+        changes.append(f"Wizza Nano (profile={nemo_env['WIZZA_RTX_PROFILE']}) · stream prefill {pf_disp} · INT8 TC · {kv_desc} · AVX-512 VNNI split")
         return cfg, AutoTuneReport(
             enabled=True, preset_kind="nemochonk", vram_tier=f"{round(primary.vram_total_gib)}GB",
             ram_tier=f"{int(hw.ram_total_gib)}GB-RAM", arch_tier=primary.arch_label,
             primary_gpu_index=primary.index, multi_gpu_indices=[], cuda_source=hw.cuda_source,
-            kv_mode="f16", max_context=ctx, prefill_chunk=nemo_env["WIZZA_NEMO_PREFILL_MAX"],
+            kv_mode=nemo_env["WIZZA_NEMO_KV"], max_context=ctx, prefill_chunk=pf_disp,
             prefill_ring=f"RTX-{nemo_env['WIZZA_RTX_PROFILE'].upper()}",
-            drafter_label=label, gdn_tc_label="CUDA + AVX2 Split", ple_io="none", conv_cache_mib=0,
+            drafter_label=label, gdn_tc_label="INT8 TC + AVX-512 VNNI Split", ple_io="none", conv_cache_mib=0,
             changes=changes, warnings=warnings, hardware=hw)
 
     muse_engine = os.getenv("WIZZA_MUSE_ENGINE", "auto").strip().lower() or "auto"
@@ -3510,7 +3557,7 @@ def _cli_main(argv: list[str] | None = None) -> int:
     import json
 
     root = Path(__file__).resolve().parents[1]
-    ap = argparse.ArgumentParser(description="Wizza Engine v2.5.20 | Smart Auto-Hardware Tuner Diagnostic")
+    ap = argparse.ArgumentParser(description="Wizza Engine v2.5.21 | Smart Auto-Hardware Tuner Diagnostic")
     ap.add_argument("--config", help="Path to a model recipe (default: local Qwen4)")
     ap.add_argument("--json", action="store_true", help="Print structured JSON report")
     ap.add_argument("--summary", action="store_true", help="Print compact 2-line hardware summary for CMD menu")

@@ -12,6 +12,19 @@ def check_prefixes(d, ids):
     w = d.width
     vmax = getattr(d, 'verify_max', min(4, w))
     assert w in (4, 8) and vmax in (4, 8)
+    def check_ranking(scores):
+        if not getattr(d,'has_gpu_rank',False):return
+        count=len(scores)
+        ranked=np.empty((count,32),np.int32)
+        values=np.empty_like(ranked,dtype=np.float32)
+        ok(L.nc_sample_rank(p,count,ranked.ctypes.data,values.ctypes.data))
+        for row,idx,v in zip(scores,ranked,values):
+            assert len(np.unique(idx))==32 and np.all((idx>=0)&(idx<len(row)))
+            np.testing.assert_array_equal(v,row[idx])
+            np.testing.assert_array_equal(v,np.sort(np.partition(row,-32)[-32:])[::-1])
+        recovered=np.empty_like(scores[0])
+        ok(L.nc_logits_row(p,count,count-1,recovered.ctypes.data))
+        np.testing.assert_array_equal(recovered,scores[-1])
     def replay(batch):
         ok(L.nc_reset(p))
         for i in range(0, len(ids), w):
@@ -24,11 +37,13 @@ def check_prefixes(d, ids):
             if batch:
                 best = (c.c_int*rows)()
                 ok(L.nc_batch(p, tokens, rows, 1, best, scores.ctypes.data))
+                check_ranking(scores)
                 ok(L.nc_commit(p, n))
             else:
                 for j in range(n):
                     ok(L.nc_run(p, tokens[j], 1))
                     ok(L.nc_logits(p, scores[j].ctypes.data))
+                    if j==0:check_ranking(scores[:1])
             draft = (c.c_int*3)()
             ok(L.nc_draft(p, 1180, draft))
             results.append((scores[:n].copy(), list(draft)))

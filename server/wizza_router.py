@@ -1,5 +1,5 @@
 """
-WIZZA ENGINE v2.5.20 | UNIFIED MODEL AUTO-ROUTER & ZERO-CONFIG AUTO-PACKER
+WIZZA ENGINE v2.5.21 | UNIFIED MODEL AUTO-ROUTER & ZERO-CONFIG AUTO-PACKER
 =======================================================================
 Drop ANY `.gguf` model into `models/` (or pass any external path via
 `WIZZA.cmd run <path>` / `WIZZA.cmd <path>` / `wizza_server.py --model <path>`).
@@ -501,8 +501,9 @@ def refresh_qwen4_recipe(cfg, config_path, root):
     tokenizer = root / _get_arg(args, "--pack") / "tokenizer"
     if not tokenizer.is_dir():
         return cfg  # The legacy curated pack may still need first-use conversion.
-    assets = q4.shared_assets(root, bootstrap=True)
+    assets, restore_error = q4.startup_assets(root, _library.library(root))
     draft, vocab, why = q4.resolve_draft(root, tokenizer, assets)
+    why = restore_error or why
     cfg = dict(cfg, args=args, env=dict(cfg.get("env", {})), draft_reason=why)
     if draft and "--draft-model" not in args:
         # Rehydrate only launcher's own MTP fallback. Do not persist CLI overrides.
@@ -874,7 +875,7 @@ def build_auto_config(
                 flash_cfg.update(model_name="wizza/" + chosen.key,
                                  aliases=[chosen.key, chosen.title, "gpt-4o", "claude-3-7-sonnet-latest"],
                                  log=f"logs/wizza-{chosen.key}.log",
-                                 engine_brand="WIZZA ENGINE v2.5.20 | QWEN3.8 FLASH NEXT")
+                                 engine_brand="WIZZA ENGINE v2.5.21 | QWEN3.8 FLASH NEXT")
             flash_cfg["_auto_ada"] = True
             return flash_cfg, flash_template, "Flash Next DFlash2 Q4 (verified)" + pack_note
         except q4.Unsupported as exc:
@@ -1021,7 +1022,7 @@ def build_auto_config(
                        WIZZA_TOPP_ENERGY="0", WIZZA_TOPP_COALESCE="0")
         tok_dir = chosen.pack_dir / "tokenizer"
         cfg = {
-            "engine_brand": f"WIZZA ENGINE v2.5.20 | HYPERCORE ({chosen.title})" + (" DFLASH2" if has_df2 else ""),
+            "engine_brand": f"WIZZA ENGINE v2.5.21 | HYPERCORE ({chosen.title})" + (" DFLASH2" if has_df2 else ""),
             "exe": exe_rel,
             "auto_tune": True,
             "lib_dirs": ["bin"],
@@ -1172,7 +1173,7 @@ def build_auto_config(
     u_args.append("--no-ui")
 
     cfg = {
-        "engine_brand": f"WIZZA ENGINE v2.5.20 | UNIVERSAL ({chosen.title})",
+        "engine_brand": f"WIZZA ENGINE v2.5.21 | UNIVERSAL ({chosen.title})",
         "engine_kind": "llamacpp",
         "family": chosen.arch,
         "drafter_label": drafter_lbl,
@@ -1199,7 +1200,7 @@ def build_auto_config(
     }
     pseudo = wizza_root / "config" / f"wizza-auto-{chosen.key}.json"
     if chosen.arch == "nemochonk":
-        cfg["engine_brand"] = f"WIZZA ENGINE v2.5.20 | Wizza Nano ({chosen.title})"
+        cfg["engine_brand"] = f"WIZZA ENGINE v2.5.21 | Wizza Nano ({chosen.title})"
         cfg["drafter_label"] = "Auto · Direct vs DFlash2"
         return cfg, pseudo, f"Auto-Routed '{chosen.title}' -> Wizza Nano (native)"
     return cfg, pseudo, f"Auto-Routed '{chosen.title}' (arch={chosen.arch}, {chosen.total_gib:.1f} GiB) -> Universal GGUF (wizza-gguf.exe)"

@@ -47,23 +47,44 @@ class NativeNemo:
             if self.decoder.draft:
                 suffix=' adaptive' if self.decoder.confidence or (self.decoder.adaptive and self.decoder.window<=3) else ''
                 self.cfg['drafter_label']=f'DFlash2 · window {self.decoder.window}{suffix}'
+                if getattr(self.decoder,'mtp',False):self.cfg['drafter_label']+=' + NextN Q4'
             tune_summary(self.cfg['drafter_label'], self.tuning)
+            fusion=self.tuning.get("fused",{})
+            if fusion.get("selected"):
+                event("TUNE", f"Fused experts · {fusion.get('layers',0)} MoE layers · per-width plan")
+            elif fusion and not fusion.get("selected"):
+                event("TUNE", "Expert projections · standard kernels won calibration")
             self.logger.info("tune_selected", **self.tuning)
             cache=self.decoder.lib.nc_cache(self.decoder.p)/2**30
             dec=self.decoder
             self._target_sha16=short_sha256(Path(self.cfg['nemo_target'])) if self.cfg.get('nemo_target') else ''
             _draft_p=self.cfg.get('nemo_draft')
             self._draft_sha16=short_sha256(Path(_draft_p)) if (_draft_p and _draft_p!='pack' and Path(_draft_p).is_file()) else None
+            kv_q8=bool(getattr(dec,'kv_q8',False))
+            kv_bytes=8*(688 if kv_q8 else 1280)*self.max_context
+            if dec.draft:
+                kv_bytes+=4*4096*4096
+                if getattr(dec,'mixed_draft',False):
+                    kv_bytes+=1152*self.max_context+4096*2176
+                else:
+                    kv_bytes+=(2176 if kv_q8 else 4096)*self.max_context
+                if getattr(dec,'mtp',False):kv_bytes+=1280*self.max_context
+            kv_label='Q8_0 KV' if kv_q8 else 'FP16 KV'
+            sp_max=getattr(dec,'stream_prefill_max',0)
+            pf_label=f'stream {sp_max}' if sp_max>=64 else f'prefill {getattr(dec,"prefill_max",dec.width)}'
             self.data=dict(layer_types=dec.layer_types,moe_layers=dec.moe_layers,nano_runtime="wizza-nano-1", uses_llamacpp=False, expert_cache_gib=cache,expert_slots_active=dec.slots,expert_slots_total=len(dec.moe_layers)*512,
                            pinned_target_bytes=dec.pinned_bytes, file_expert_bytes=dec.file_bytes,
                            file_expert_layers=dec.file_layers,
                            file_readers=dec.io_readers, cpu_expert_workers=dec.cpu_workers, expert_layout_profiled=bool(any(dec.priority)),
                            cpu_sample_workers_max=dec.worker_count, gpu_wait_policy=dec.wait_policy,
                            native_nemo=True, nemo_tuning=self.tuning, draft_enabled=bool(dec.draft),
-                           prefill_batch_size=getattr(dec,'prefill_max',dec.width), verification_batch_size=getattr(dec,'verify_max',dec.width) if dec.draft else 0,
+                           prefill_batch_size=getattr(dec,'prefill_max',dec.width),
+                           stream_prefill_size=sp_max,
+                           verification_batch_size=getattr(dec,'verify_max',dec.width) if dec.draft else 0,
                            kv_cells_active=self.max_context,kv_cells_max=self.max_context,
-                           kv_gib=10240*self.max_context/2**30,drafter=self.cfg['drafter_label'],
-                           prompt_kernels_line=f'Wizza Nano CUDA v2 · FP16 KV · {len(dec.moe_layers)} MoE layers · prefill {getattr(dec,"prefill_max",dec.width)}')
+                           kv_mode='q8_0' if kv_q8 else 'f16',
+                           kv_gib=kv_bytes/2**30,drafter=self.cfg['drafter_label'],
+                           prompt_kernels_line=f'Wizza Nano CUDA v2 · {kv_label} · INT8 TC · {len(dec.moe_layers)} MoE · {pf_label}')
             event("CACHE", f"{dec.slots:,} fixed + {dec.spare_slots:,} temporary GPU slots · {cache:.2f} GiB fixed")
             event("READY", f"NemoChonk Nano · {len(dec.layer_types)} layers · {len(dec.moe_layers)} MoE · {self.cfg['drafter_label']}")
             self.loaded=True
@@ -106,6 +127,10 @@ class NativeNemo:
                         draft_window=d.current_window if d.draft else 0,
                         draft_scalar_steps=d.windows[0]+d.draft_paused,
                         draft_paused_steps=d.draft_paused,
+                        draft_window_choices=dict(d.window_policy.choices) if getattr(d,'window_policy',None) else {},
+                        suffix_attempts=d.window_policy.suffix_attempts if getattr(d,'window_policy',None) else 0,
+                        mtp_attempts=getattr(d,'mtp_tried',0),
+                        mtp_accepted=getattr(d,'mtp_matched',0),
                         draft_window_histogram=d.windows[1:] if d.draft else [],
                         observer=format_observer_telemetry(
                             backend="wizza-nano-1", abi_version=1,
