@@ -1,5 +1,6 @@
 """TensorFold post-block readout and GGUF tensor map for NemoChonk Nano."""
 from pathlib import Path
+import wizza_library as _library
 import hashlib
 import json
 import math
@@ -10,8 +11,8 @@ import tempfile
 
 NATIVE = Path("bin/nemo-native-v2") / ("nemo.dll" if os.name == "nt" else "nemo.so")
 TAPS = (0, 10, 19, 29, 39)
-BUILTIN = Path("bin/nemochonk-dflash2-v1.gguf")
-COMPACT = Path("bin/nemochonk-dflash2-compact-v1.gguf")
+BUILTIN = _library.draft_file("nemochonk-dflash2-v1.gguf")
+COMPACT = _library.draft_file("nemochonk-dflash2-compact-v1.gguf")
 # GGML storage blocks supported for model weights in the bundled Nemo backend.
 # Activation-only Q8_1 and Q8_K are not on-disk weight choices.
 BLOCKS = {
@@ -183,7 +184,7 @@ def pack_folder(target, root):
     target = Path(target).resolve()
     key = hashlib.sha256(os.fsencode(os.path.normcase(str(target)))).hexdigest()
     shared = cache_dir(root) / key / "pack"
-    if os.getenv("WIZZA_NEMO_CACHE") or target.parent.parent != (root / "models").resolve():
+    if os.getenv("WIZZA_NEMO_CACHE") or target.parent.parent != (_library.library(root)).resolve():
         return shared
     candidate = target.parent / "pack"
     # Keep shared model libraries, other engines' packs and sibling quants separate.
@@ -349,7 +350,11 @@ def target_id(target, *, directory=None, catalog=None):
         if kv.get("split.count", 1) != len(parts) or kv.get("split.no", 0) != i or names.intersection(tensors):
             raise ValueError("Mismatched Nemo target shards")
         for name in ("token_embd.weight", "output.weight"):
-            if name in tensors and tensors[name]["shape"] != [3072, 262144]:
+            # GGUF exporters may pad a matrix to rank four with singleton axes.
+            if name not in tensors:
+                continue
+            shape = tensors[name]["shape"]
+            if shape[:2] != [3072, 262144] or any(d != 1 for d in shape[2:]):
                 raise ValueError("Wrong Nemo embedding or output")
         for name, tensor in tensors.items():
             if name.endswith((".ffn_up_exps.weight", ".ffn_down_exps.weight")):

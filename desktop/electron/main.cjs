@@ -1,15 +1,28 @@
 'use strict';
-const {app,BrowserWindow,ipcMain,dialog,net,session,shell}=require('electron');
+const {app,BrowserWindow,ipcMain,dialog,net,session,shell,nativeTheme}=require('electron');
 const fs=require('node:fs'), path=require('node:path'), readline=require('node:readline');
 const {spawn}=require('node:child_process');
 const base='http://127.0.0.1:8090/', desk=path.resolve(__dirname,'..'), root=path.resolve(desk,'..');
 const qa=process.argv.includes('--check-ui'),dev=qa||process.argv.includes('--dev');
-const profile=qa?'FrameTest':dev?'ElectronPreview':'Electron';
+const profile=qa?(process.argv.includes('--harness-check')?'HarnessTest':process.argv.includes('--sampling-check')?'SamplingTest':'FrameTest'):dev?'ElectronPreview':'Electron';
 app.setPath('userData',path.join(app.getPath('appData'),'Wizza',profile));
 app.setAppUserModelId('Wizza.Desktop.'+profile);
 const title=dev?'Wizza Dev Preview · Electron':'Wizza Desktop';
 let win,host,info,exiting=false,requested=false,watcher;
-const overlay=dark=>({color:dark?'#101010':'#efefef',symbolColor:dark?'#dedede':'#212121',height:32});
+const supportsBackdrop=process.platform==='win32' && Number(require('node:os').release().split('.')[2])>=22621;
+const overlay=color=>({color,symbolColor:color==='#f6f6f6'?'#212121':'#dedede',height:44});
+function applyWindowTheme(theme){
+  const light=theme==='light';
+  nativeTheme.themeSource=light?'light':'dark';
+  let glass=supportsBackdrop && theme==='glass';
+  if(supportsBackdrop){
+    try{win.setBackgroundMaterial(glass?'acrylic':'none');}
+    catch{glass=false;}
+  }
+  const color=glass?'#00000000':light?'#f6f6f6':'#101010';
+  win.setBackgroundColor(color);
+  win.setTitleBarOverlay(overlay(color));
+}
 function front(){
   if(win){if(win.isMinimized())win.restore();win.show();win.focus();}
 }
@@ -19,7 +32,8 @@ else {
   app.whenReady().then(open).catch(fail);
 }
 function fail(e){
-  if(qa)require('./test.cjs').fail(e);
+  if(qa && process.argv.includes('--harness-check'))console.error(e.stack||e);
+  else if(qa)require('./test.cjs').fail(e);
   else dialog.showErrorBox(title,String(e.message||e));
   host?.stdin.end();app.exit(1);
 }
@@ -27,15 +41,20 @@ const assets=new Map([['/',path.join(root,'web/index.html')]]);
 for(const name of ['app.js','scene.js','attachments.js','chat-render.js','styles.css','inter-latin.woff2','wizza.svg','favicon.svg','flux.png','ascii_art.js'])
   assets.set('/wizza-assets/'+name,path.join(root,'web',name));
 for(const name of ['desktop.js','desktop.css']) assets.set('/'+name,path.join(desk,name));
-for(const name of ['frame.js','frame.css'])assets.set('/'+name,path.join(__dirname,name));
+for(const name of ['frame.js','frame.css','models.js','models.css','harness.js','workspace.js','workspace.css','tools-ui.js','tools-ui.css','preferences.js','preferences.css','integrations.js','integrations.css'])assets.set('/'+name,path.join(__dirname,name));
 const mime={'.js':'application/javascript','.css':'text/css','.html':'text/html','.woff2':'font/woff2','.svg':'image/svg+xml','.png':'image/png'};
 function substitute(src,word,withText){
   if(!src.includes(word))throw Error('Incompatible Wizza Studio adapter: '+word);
   return src.replace(word,()=>withText);
 }
 function readAsset(route,file){
-  if(route==='/')return fs.readFileSync(file,'utf8').replace('</head>',
-    '<link rel="stylesheet" href="/desktop.css"><link rel="stylesheet" href="/frame.css"><script defer src="/desktop.js"></script><script defer src="/frame.js"></script></head>');
+  if(route==='/')return fs.readFileSync(file,'utf8')
+    .replace('<button class="nav-tab" data-view="xray"', '<button class="nav-tab" data-view="models" id="modelsTab"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round"><path d="m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>Models</button>$&')
+    .replace('<section class="view-pane active empty" id="view-chat">','<section class="view-pane" id="view-models" aria-label="Models"></section>$&')
+    .replace('<div class="bottom"><button data-settings','<div class="bottom"><button id="preferencesTab" class="nav-tab" data-view="preferences"')
+    .replace('<section class="view-pane active empty" id="view-chat">','<section class="view-pane" id="view-preferences" aria-label="Settings"></section>$&')
+    .replace('</head>',
+    '<link rel="stylesheet" href="/desktop.css"><link rel="stylesheet" href="/frame.css"><script defer src="/desktop.js"></script><link rel="stylesheet" href="/models.css"><script defer src="/frame.js"></script><script defer src="/models.js"></script><link rel="stylesheet" href="/workspace.css"><script defer src="/harness.js"></script><link rel="stylesheet" href="/tools-ui.css"><script defer src="/tools-ui.js"></script><script defer src="/workspace.js"></script><link rel="stylesheet" href="/preferences.css"><script defer src="/preferences.js"></script><link rel="stylesheet" href="/integrations.css"><script defer src="/integrations.js"></script></head>');
   if(route==='/desktop.js')return substitute(fs.readFileSync(file,'utf8'),'window.chrome.webview','window.wizzaHost');
   if(route==='/wizza-assets/attachments.js')return substitute(fs.readFileSync(file,'utf8'),'async function add(selection) {',
     'async function add(selection) { if(local() && !await window.desktopFiles(selection)) return;');
@@ -58,13 +77,11 @@ async function serve(request){
   return net.fetch(request,{bypassCustomProtocolHandlers:true});
 }
 function controller(){
-  const env={...process.env,PYTHONUTF8:'1',WIZZA_COLOR:'0'};
+  const env={...process.env,PYTHONUTF8:'1',WIZZA_COLOR:'0',WIZZA_RTX_PROFILE:process.env.WIZZA_RTX_PROFILE||'micro'};
   delete env.PYTHONHOME;delete env.PYTHONPATH;
   const k=Object.keys(env).find(v=>v.toLowerCase()==='path')||'Path';
-  env[k]=path.join(root,'bin')+path.delimiter+env[k];
-  const venv=path.join(root,'.venv/bin/python');
-  const python=process.platform==='win32'?path.join(root,'python/python.exe'):fs.existsSync(venv)?venv:'python3';
-  host=spawn(python,['-B','-u','-X','utf8',path.join(desk,'host.py')],{cwd:root,env,windowsHide:true});
+  env[k]=path.join(root,'bin')+';'+env[k];
+  host=spawn(path.join(root,'python/python.exe'),['-B','-u','-X','utf8',path.join(desk,'host.py')],{cwd:root,env,windowsHide:true});
   host.on('error',fail);
   host.stdin.on('error',e=>{if(!exiting)console.error(e.message);});
   host.stderr.on('data',buf=>fs.appendFile(path.join(root,'logs/desktop-electron.log'),buf,()=>{}));
@@ -108,11 +125,15 @@ async function open(){
   session.defaultSession.protocol.handle('http',serve);
   session.defaultSession.setPermissionRequestHandler((_w,p,done)=>done(p==='clipboard-sanitized-write'));
   win=new BrowserWindow({width:1360,height:900,minWidth:800,minHeight:570,show:false,title,
-    icon:path.join(desk,'build',process.platform==='win32'?'Wizza.ico':'Wizza.png'),backgroundColor:'#101010',titleBarStyle:'hidden',titleBarOverlay:overlay(true),
+    icon:path.join(desk,'Wizza.ico'),backgroundColor:'#101010',titleBarStyle:'hidden',titleBarOverlay:overlay('#101010'),
     webPreferences:{preload:path.join(__dirname,'preload.cjs'),sandbox:true,nodeIntegration:false,contextIsolation:true,devTools:dev}});
   win.setMenu(null);
   win.on('page-title-updated',e=>e.preventDefault());
   win.webContents.on('will-navigate',(e,url)=>{if(url!==base)e.preventDefault();});
+  // The artifact frame may run inline scripts, but cannot navigate to a remote or local page.
+  win.webContents.on('will-frame-navigate',event=>{
+    if(!event.isMainFrame && !['about:srcdoc','about:blank'].includes(event.url))event.preventDefault();
+  });
   win.webContents.setWindowOpenHandler(({url})=>{
     if(!qa && /^https?:\/\//i.test(url))shell.openExternal(url);
     return {action:'deny'};
@@ -122,8 +143,13 @@ async function open(){
     if(dev&&key.type==='keyDown'&&key.key==='F5'){e.preventDefault();win.webContents.reloadIgnoringCache();}
   });
   function trusted(e){return e.senderFrame===win.webContents.mainFrame && e.senderFrame.url===base;}
+  const approvals=require('./approvals.cjs').register({ipcMain,win,trusted,app,dialog});
+  require('./web-search.cjs').register({ipcMain,win,trusted,dialog:approvals});
+  require('./project.cjs').register({win,app,dialog:approvals,ipcMain,trusted,
+    qaFolder:qa && process.argv.includes('--harness-check') ? path.join(app.getPath('userData'),'test-project') : null});
   const {adapters,gateway}=require('./lan.cjs');
   const {clipboard,safeStorage}=require('electron');
+  const closeMcp=require('./mcp.cjs').register({app,win,ipcMain,trusted,safeStorage,dialog:approvals});
   const keyFile=path.join(app.getPath('userData'),'lan-key.bin');
   const interfaces=qa?()=>[{name:'Ethernet',ip:'127.0.0.1'},{name:'Wi-Fi',ip:'127.0.0.2'},{name:'Virtual Ethernet (Development)',ip:'127.0.0.3'}]:adapters;
   let server=null,sharing=false;
@@ -166,25 +192,29 @@ async function open(){
       return lanState(err.code==='EADDRINUSE'?'Port 8091 is busy.': 'Unable to use this address or saved key. Generate a new key and retry.');
     }finally{sharing=false;}
   });
-  ipcMain.on('theme',(e,dark)=>{if(trusted(e))win.setTitleBarOverlay(overlay(!!dark));});
+  ipcMain.on('theme',(e,key)=>{if(trusted(e))applyWindowTheme(key);});
+  const library=require('./model-library.cjs').modelLibrary({
+    win,root,app,dialog,net,ipcMain,trusted,current:()=>info,
+    scan:()=>{if(!exiting)host.stdin.write(JSON.stringify({action:'scan',linked:library.linked()})+'\n');}
+  });
   ipcMain.on('control',(e,msg)=>{
     if(!trusted(e)||!['init','scan','select','start','stop'].includes(msg?.action))return;
     if(qa&&!['init','scan'].includes(msg.action)&&!process.argv.includes('--chat-check')){
       // Keep preview tests local to the QA renderer even if another instance is serving.
       if(msg.action==='select'&&info?.models[msg.index]?.key===msg.key){
-        info={...info,mode:msg.mode,index:msg.index};
+        info={...info,index:msg.index};
         win.webContents.send('state',info);
       }
       return;
     }
-    const line=JSON.stringify(msg);
+    const line=JSON.stringify(['init','scan'].includes(msg.action)?{action:msg.action,linked:library.linked()}:msg);
     if(line.length>2048||exiting)return;
     if(msg.action==='start')requested=true;
     host.stdin.write(line+'\n');
   });
   win.on('close',e=>{
     if(!qa&&!exiting && (info?.owned||requested) && dialog.showMessageBoxSync(win,{type:'question',title,message:'Close Wizza and stop this engine?',detail:'Active requests to this engine will end.',buttons:['Keep open','Close'],defaultId:0,cancelId:0})!==1){e.preventDefault();return;}
-    stopSharing();exiting=true;clearInterval(watcher);host?.stdin.end();
+    closeMcp();library.close();stopSharing();exiting=true;clearInterval(watcher);host?.stdin.end();
   });
   if(qa)win.webContents.on('console-message',details=>{
     if(details.level==='error')console.error(details.message,details.sourceId,details.lineNumber);
@@ -192,6 +222,6 @@ async function open(){
   controller();
   await win.loadURL(base);
   if(dev&&!qa)enableReload();
-  if(qa)await require('./test.cjs').run(win);
+  if(qa)await require(process.argv.includes('--harness-check')?'./harness-test.cjs':'./test.cjs').run(win);
   else front();
 }

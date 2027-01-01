@@ -1,9 +1,21 @@
 {
   "name": "wizza-desktop",
   "productName": "Wizza Desktop",
-  "version": "2.5.19",
+  "version": "2.5.20",
   "private": true,
   "main": "main.cjs",
-  "scripts": {"dev": "electron . --dev", "start": "electron .", "test": "electron . --check-ui"},
-  "devDependencies": {"electron": "45.3.1"}
+  "scripts": {
+    "dev": "electron . --dev",
+    "start": "electron .",
+    "test": "electron . --check-ui",
+    "bundle:html": "esbuild html-check-entry.cjs --bundle --platform=node --target=node22 --minify --legal-comments=external --outfile=html-check.cjs",
+    "bundle:mcp": "esbuild mcp-sdk-entry.cjs --bundle --platform=node --target=node22 --minify --legal-comments=external --outfile=mcp-sdk.cjs"
+  },
+  "devDependencies": {
+    "electron": "45.3.1",
+    "esbuild": "0.28.2",
+    "parse5": "7.3.0",
+    "acorn": "8.15.0",
+    "@modelcontextprotocol/sdk": "1.32.2"
+  }
 }

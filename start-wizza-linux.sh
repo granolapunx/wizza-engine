@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Wizza Engine v2.5.19 ยท headless Linux API and Studio
+# Wizza Engine v2.5.20 headless Linux API and Studio
 set -euo pipefail
 cd "$(dirname "$0")"
-TARGET="${1:-hyper}"
+TARGET="${1:-qwen4}"
 shift || true
 
 if [[ -d bin/wheels ]]; then
@@ -25,19 +25,14 @@ if [[ -d bin/wheels ]]; then
   if ! "$PY" -c 'import jinja2, numpy, regex; from PIL import Image, ImageOps' 2>/dev/null; then
     "$PY" -m pip install --no-index --find-links=bin/wheels jinja2 numpy regex pillow
   fi
-  if [[ -f bin/strata-vision && ! -x bin/strata-vision ]]; then chmod u+x bin/strata-vision; fi
-  for file in wizza-engine wizza-flashnext qwen4-dflash2-v1.zip flashnext-dflash2-v1.zip; do
-    [[ -s bin/$file ]] || { echo "Incomplete Linux runtime. Missing bin/$file" >&2; exit 1; }
-  done
 else
   PY="${WIZZA_PYTHON:-python3}"
   if [[ -x .venv/bin/python3 ]]; then PY=.venv/bin/python3; fi
-  if [[ ! -x bin/wizza-engine && ! -e bin/nemo-native-v2/nemo.so && ! -x bin/wizza-gguf ]]; then
-    echo "Build the Linux runtime from source first: bash build-linux.sh" >&2
-    exit 1
-  fi
 fi
-if [[ -d bin/nemo-cuda-v2 ]]; then
-  export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$PWD/bin/nemo-cuda-v2"
+if [[ "${WIZZA_RUNTIME_HOST:-1}" == 1 ]]; then
+  [[ -x bin/wizza-runtime-v2/wizza-runtime && -s bin/wizza-runtime-v2/wizza_runtime.so ]] || {
+    echo "Build the Wizza native runtime first with bash build-linux.sh" >&2
+    exit 1
+  }
 fi
 exec "$PY" server/wizza_server.py --model "$TARGET" "$@"

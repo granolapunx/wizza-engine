@@ -52,8 +52,9 @@ class Pairing(unittest.TestCase):
             cfg = router.build_auto_config(str(p),self.root,hw=hw)[0]
             args = cfg["args"]
             self.assertEqual((self.root/args[args.index("-m")+1]).resolve(), p)
-            self.assertEqual((self.root/args[args.index("-md")+1]).resolve(), self.d)
-            self.assertIn("draft-dflash2",args[args.index("--spec-type")+1])
+            self.assertEqual(cfg["engine_kind"], "muse_native")
+            self.assertEqual((self.root / cfg["muse_auto_draft"]).resolve(), self.d)
+            self.assertNotIn("-md", args)
 
     def test_renamed_files_and_variable_draft_block(self):
         d = self.d.with_name("assistant.gguf")
@@ -62,11 +63,11 @@ class Pairing(unittest.TestCase):
         hw = tune.HardwareProfile()
         cfg = router.build_auto_config("muse", self.root, hw=hw)[0]
         args = cfg["args"]
-        self.assertEqual((self.root / tune._get_arg(args, "-md")).resolve(), d)
-        self.assertEqual(tune._get_arg(args, "--spec-draft-n-ubatch"), "8")
-        self.assertEqual(tune._get_arg(args, "--spec-draft-n-max"), "7")
+        self.assertEqual((self.root / cfg["muse_auto_draft"]).resolve(), d)
+        self.assertEqual(self.specs[d].draft_block_size, 8)
+        self.assertNotIn("-md", args)
         d.unlink()
-        self.assertNotIn("-md", router.build_auto_config(self.p, self.root, hw=hw)[0]["args"])
+        self.assertNotIn("muse_auto_draft", router.build_auto_config(self.p, self.root, hw=hw)[0])
 
     def test_reject_bad_geometry_and_family(self):
         for change in (dict(arch="llama"),dict(base_name="Wrong family"),dict(selector_top_k=0),

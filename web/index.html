@@ -137,13 +137,22 @@
 <p class="note">Rates are in tok/s. Thinking and answer show average token delivery per phase. First answer includes prefill and thinking. A dash indicates no sample or a phase shorter than 50 ms.</p>
 <h3>Engine statistics <small>Since load</small></h3>
 <div class="kpis">
-<div>Peak decode<b><span id="xrPeakTps">–</span> tok/s</b>Last <span id="xrLastTps"></span> · Median <span id="xrMedTps"></span></div>
+<div>Peak decode<b><span id="xrPeakTps">–</span> tok/s</b>Last <span id="xrLastTps"></span> · Median <span id="xrMedTps" title="Median of recent completed requests"></span></div>
 <div>Last prefill<b><span id="xrPrefillTps">–</span> tok/s</b>Peak <span id="xrPeakPrefill"></span> tok/s</div>
 <div>Draft acceptance<b id="xrDraftPct">—</b><span id="xrDraftScope">Unavailable</span><span id="xrDraftCounts" hidden> · <span id="xrDraftAcc"></span> of <span id="xrDraftOff"></span> drafts</span></div>
-<div>Last expert cache hit<b><span id="xrHitPct">–</span>%</b><span id="xrSlots"></span> slots · Initial <span id="xrCacheGib"></span> GiB</div>
+<div id="xrExpertStats">Expert cache hits<b><span id="xrHitPct">–</span>%</b><span id="xrSlots"></span> slots · Initial <span id="xrCacheGib"></span> GiB</div>
+<div id="xrDenseStats" hidden>GPU resident layers<b id="xrResident"></b><span id="xrSpill"></span></div>
 </div>
-<h3>Model layers</h3><p id="xrKernelLine"></p><div id="layerMatrixGrid"></div>
-<h3>Engine log <small>Wizza Engine v2.5.19</small></h3><pre id="xrayLogConsole">Waiting for telemetry…</pre></div></section>
+<section class="engine-section" aria-labelledby="layersTitle">
+<div class="engine-heading"><h3 id="layersTitle">Model layers</h3><small id="layerCount"></small></div>
+<p id="xrKernelLine"></p><div id="layerLegend"></div><div id="layerMatrixGrid"></div>
+</section>
+<section class="engine-section" aria-labelledby="logTitle">
+<div class="engine-heading"><h3 id="logTitle">Engine log</h3><small id="logCount"></small>
+<button id="logFollow" aria-pressed="true" title="Pause auto-scroll"><svg viewBox="0 0 20 20"><path d="M10 3v11m-5-5 5 5 5-5M4 17h12"/></svg>Follow</button>
+<button id="logCopy" disabled><svg viewBox="0 0 20 20"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M4 13H3V3h10v1"/></svg>Copy</button></div>
+<div id="xrayLogConsole" tabindex="0" aria-label="Recent engine events">Waiting for telemetry…</div>
+</section></div></section>
 <section class="view-pane" id="view-api"><div class="page">
 <h1>About</h1>
 <div class="about-grid">
@@ -199,7 +208,7 @@
 <p id="samplingInfo" role="status"></p>
 <label><span class="param">Temperature<output id="valTemp"></output></span><input id="rngTemp" type="range" min="0" max="1.5" step="0.05"></label>
 <label><span class="param">Top P<output id="valTopP"></output></span><input id="rngTopP" type="range" min="0.05" max="1" step="0.05"></label>
-<label><span class="param">Top K<output id="valTopK"></output></span><input id="rngTopK" type="range" min="1" max="64" step="1"></label>
+<label><span class="param">Top K<output id="valTopK"></output></span><input id="rngTopK" type="range" min="0" max="64" step="1"></label>
 <div class="sampling-row"><div><label for="rngMaxTok">Max output tokens</label>
 <div class="stepper"><input id="rngMaxTok" type="number" min="1" step="1" placeholder="Auto" title="Leave blank for half the context window. Available space depends on prompt length.">
 <button type="button" data-step="-1" aria-label="Decrease max output tokens"></button>

@@ -1,5 +1,5 @@
 """
-WIZZA ENGINE v2.5.19 | STANDALONE HYPERCORE GATEWAY & STUDIO SERVER
+WIZZA ENGINE v2.5.20 | STANDALONE HYPERCORE GATEWAY & STUDIO SERVER
 ================================================================
 100% Pure Wizza Python Server (stdlib + regex + jinja2).
 Zero dependency on external control packages or AppData runtimes.
@@ -220,6 +220,9 @@ def _grad_text(
     return "".join(out)
 
 
+import wizza_native_display as display
+
+
 class _WizzaConsoleStream:
     """Colorizes live Wizza HyperCore console output in TrueColor Green-Lime."""
 
@@ -231,8 +234,8 @@ class _WizzaConsoleStream:
     _RE_HIT = re.compile(r"(\b\d+(?:\.\d+)?%\s*hit\b)")
     _RE_THERM = re.compile(r"(\b\d+(?:\.\d+)?(?:°C|W)(?=\s|$|\|))")
     _RE_SIZE = re.compile(r"(\b\d[\d,]*(?:\.\d+)?\s*(?:GiB|MiB|GB/s|GiB/s|MB/s|ms)\b)")
-    _RE_BADGE_LIME = re.compile(r"\b(DONE|ONLINE|READY|BENCH|AUTOTUNE)\b")
-    _RE_BADGE_MINT = re.compile(r"\b(REQ|GEN|LIVE|PREFILL|POST|GET|STUDIO|API|MODEL|MEMORY|ENGINE|DENSE|LOGS|KV|CACHE|GRAPH|MOE)\b")
+    _RE_BADGE_LIME = re.compile(r"\b(DONE|ONLINE|READY|BENCH|AUTOTUNE|TUNE|BOOT|LOAD)\b")
+    _RE_BADGE_MINT = re.compile(r"\b(REQ|GEN|DRAFT|ROUTER|LIVE|PREFILL|POST|GET|STUDIO|API|MODEL|MEMORY|ENGINE|DENSE|LOGS|KV|CACHE|GRAPH|MOE)\b")
     _RE_BADGE_AMBER = re.compile(r"\b(RECOVER)\b")
     _RE_TECH = re.compile(
         r"\b(Dense v2|DFlash2(?:\s+Q4)?|DFlash-2(?:\s+Q4_0)?|HyperMTP|MTP(?:\s+\(Thai\))?|DeviceHits|AVX-512|sm_\d+|"
@@ -247,8 +250,8 @@ class _WizzaConsoleStream:
         r"\bGPU MoE cache ready:|\bElastic INT8 K/V ready:|\bCUDA FlashAttn \+ (?:Q8_0|BF16|Q4_0|F16) K/V ready:|"
         r"\bDFlash-2 drafter ready:|\bmodel ready:)"
     )
-    _RE_WARN = re.compile(r"(\bWARNING:|\bWARN:|\bHTTP\s+4\d\d\b)")
-    _RE_ERR = re.compile(r"(\bERROR:|\bERR\b|\bFAILED\b|\bTraceback\b|\bHTTP\s+5\d\d\b)")
+    _RE_WARN = re.compile(r"(\bWARNING:|\bWARN\b:?|\bHTTP\s+4\d\d\b)")
+    _RE_ERR = re.compile(r"(\bERROR\b:?|\bERR\b|\bFAILED\b|\bTraceback\b|\bHTTP\s+5\d\d\b)")
 
     _TAG_WIZZA_GRAD = _grad_text("[wizza]", ((0, 215, 100), (140, 255, 45), (210, 255, 30)), bold=True)
     _TAG_HC_GRAD = _grad_text("[wizza-hypercore]", ((0, 195, 110), (105, 250, 50), (215, 255, 35)), bold=True)
@@ -345,6 +348,7 @@ class _WizzaConsoleStream:
             self._buf += data
             while "\n" in self._buf:
                 line, self._buf = self._buf.split("\n", 1)
+                display.observe(line)
                 self._emit_styled(self._style_line(line) + "\n")
             if self._buf and "\r" in self._buf:
                 self._emit_styled(self._style_line(self._buf))
@@ -418,7 +422,13 @@ def _print_wizza_banner(cfg_path: Path, cfg: dict[str, Any], host: str, port: in
     is_muse = cfg.get("family") == "muse-glimmer"
     if cfg.get("engine_kind") == "nemo_native":
         drafter_desc = cfg["drafter_label"]
-        route_desc = "Native v2 CUDA graphs · FP16 KV · automatic expert cache"
+        route_desc = "100% Wizza Nano CUDA v2 · CUDA graphs · FP16 KV · automatic expert cache"
+    elif cfg.get("engine_kind") == "muse_native":
+        drafter_desc = cfg.get("drafter_label") or "Wizza Muse CUDA"
+        route_desc = "100% Wizza Muse CUDA v2 · INT8 Tensor Core · CUDA Graphs · Elastic Paged FP16 KV"
+    elif cfg.get("engine_kind") == "qwen4_native":
+        drafter_desc = cfg.get("drafter_label") or "Wizza Qwen4/FlashNext CUDA"
+        route_desc = "100% Wizza Native CUDA v2 · 30 formats · Fused GDN+QSA+PLE · Adaptive expert cache"
     elif is_muse:
         drafter_desc = draft_label(cfg)
         kv = option(args, "-ctk", "--cache-type-k", default="auto").upper()
@@ -466,7 +476,7 @@ def _print_wizza_banner(cfg_path: Path, cfg: dict[str, Any], host: str, port: in
         drafter_desc = cfg["drafter_label"]
     preset_tag = "MUSE GLIMMER" if is_muse else cfg_path.stem.upper()
     backend = dense_label(cfg).upper() if is_muse else ("GGUF" if is_universal else "HYPERCORE")
-    sub = f"  [ WIZZA ENGINE v2.5.19 // {backend} // NVIDIA CUDA ]"
+    sub = f"  [ WIZZA ENGINE v2.5.20 // {backend} // NVIDIA CUDA ]"
     model = cfg.get("model_name") or cfg.get("family") or "Local model"
     fields = [
         ("Preset", preset_tag),
@@ -747,7 +757,7 @@ def _output_limit(context: int, requested: Any) -> int:
         requested = int(requested)
     if isinstance(requested, (int, float)) and not isinstance(requested, bool) and 1 <= requested < float("inf"):
         return int(requested)
-    return max(1, context // 2)
+    return max(1, context)
 
 
 def _reasoning_budget(body, default=None):
@@ -972,6 +982,26 @@ def _holdback_len(buf: str, triggers: list[str]) -> int:
     return max_hold
 
 
+def _active_architecture(rt):
+    if rt.engine_kind not in ("nemo_native", "muse_native", "qwen4_native"):
+        return ARCHITECTURE_SPEC
+    data = rt.engine.telemetry_overlay() if rt.engine.loaded else {}
+    types = data.get("layer_types") or []
+    experts = data.get("moe_layers") or []
+    counts = collections.Counter(types)
+    summary = ", ".join(f"{n} {kind}" for kind, n in counts.items())
+    params = {
+        "layers": f"{len(types)} target layers ({summary})" if types else "Unavailable",
+        "layer_types": types, "moe_layers": experts,
+        "routed_experts": (f"{len(experts)} MoE layers" if experts else "Dense") if types else "Unavailable",
+        "native_context": f"{rt.engine.max_context:,} tokens configured",
+    }
+    # The static reference describes an older Qwen4 setup, not the live target.
+    return dict(engine=ARCHITECTURE_SPEC["engine"], codename="Wizza Native v2",
+                target_model=rt.model, model_params=params, pillars=[],
+                baselines=ARCHITECTURE_SPEC["baselines"], reference=ARCHITECTURE_SPEC)
+
+
 def _active_tune(rt):
     if rt.autotune is None:
         return None
@@ -1027,7 +1057,7 @@ class _WizzaServerRuntime:
             self.loop_recovery = False
         self.api_key = str(os.environ.get("WIZZA_API_KEY") or cfg.get("api_key") or "").strip()
 
-        if self.engine_kind == "nemo_native":
+        if self.engine_kind in ("nemo_native", "muse_native", "qwen4_native"):
             self.tok = None
         elif self.engine_kind == "llamacpp":
             self.tok: WizzaTokenizer | None = None
@@ -1077,21 +1107,47 @@ class _WizzaServerRuntime:
                 flush=True,
             )
 
+        from wizza_model_logger import WizzaModelLogger, model_log_path, resolve_log_channel
+        log_channel = resolve_log_channel(
+            self.family, arch=cfg.get("arch"), model_name=self.model, block_count=cfg.get("block_count")
+        )
         raw_log = cfg.get("log")
-        if raw_log:
+        if self.engine_kind in ("nemo_native", "muse_native", "qwen4_native"):
+            self.log_path = model_log_path(log_channel, WIZZA_ROOT / "logs")
+        elif raw_log:
             lp = Path(str(raw_log))
             self.log_path = lp if lp.is_absolute() else (WIZZA_ROOT / lp).resolve()
         else:
-            self.log_path = WIZZA_ROOT / "logs" / "wizza-hypercore.log"
+            self.log_path = model_log_path(log_channel, WIZZA_ROOT / "logs")
+        self.runtime_logger = WizzaModelLogger("runtime", log_dir=self.log_path.parent)
+        self.model_logger = WizzaModelLogger(log_channel, log_dir=self.log_path.parent)
         self.log_parser = WizzaLogParser(self.log_path)
         self.win_sys = WizzaWinSys()
         self.nvml = WizzaNvml(int(cfg.get("gpu") or 0))
         self.gpu_name = self.nvml.name() if self.nvml.ok() else "NVIDIA CUDA GPU"
         self.gpu_arch = self.nvml.arch_label() if self.nvml.ok() else "NVIDIA CUDA"
-        if self.engine_kind == "nemo_native":
+        from wizza_host_policy import use_host
+        native = self.engine_kind in ("nemo_native", "muse_native", "qwen4_native")
+        hosted = native and use_host(cfg)
+        if native and not hosted:
+            self.runtime_logger.info("native_in_process", family=self.family, context=cfg["max_context"],
+                                     mode=os.getenv("WIZZA_RUNTIME_HOST", "auto"))
+            print("[wizza] Native in-process mode (local A/B or manual selection)", flush=True)
+        if hosted:
+            from wizza_runtime_client import RuntimeClient
+            self.engine = RuntimeClient(cfg, self.log_path)
+        elif self.engine_kind == "nemo_native":
             sys.path.insert(0, str(WIZZA_ROOT / "native-v2/nemo"))
             from nemo_native_bridge import NativeNemo
             self.engine = NativeNemo(cfg, self.log_path)
+        elif self.engine_kind == "muse_native":
+            sys.path.insert(0, str(WIZZA_ROOT / "native-v2/muse"))
+            from muse_native_bridge import NativeMuse
+            self.engine = NativeMuse(cfg, self.log_path)
+        elif self.engine_kind == "qwen4_native":
+            sys.path.insert(0, str(WIZZA_ROOT / "native-v2/qwen4"))
+            from qwen4_native_bridge import NativeQwen4
+            self.engine = NativeQwen4(cfg, self.log_path)
         elif self.engine_kind == "llamacpp":
             self.engine: Any = WizzaLlamaCppBridge(cfg, self.log_path)
         else:
@@ -1170,13 +1226,15 @@ class _WizzaServerRuntime:
         requested_thinking_budget: int | None = None,
         image_file: str | None = None,
         qwen4_native: bool = False,
+        buffered: bool = False,
+        wizza_progress: bool = False,
         stops: list[str] | None = None,
         cancel_ev: threading.Event | None = None,
     ):
         """Yields structured events: ('meta', {...}), ('reasoning', str), ('content', str), ('done', {...})."""
         if requested_thinking_budget is None:
             requested_thinking_budget = getattr(self, "default_thinking_budget", None)
-        if self.engine_kind in ("llamacpp", "nemo_native"):
+        if self.engine_kind in ("llamacpp", "nemo_native", "muse_native", "qwen4_native"):
             yield from self.engine.chat_stream(
                 messages,
                 max_tokens=max_tokens,
@@ -1187,6 +1245,8 @@ class _WizzaServerRuntime:
                 requested_thinking_budget=requested_thinking_budget,
                 stops=stops,
                 cancel_ev=cancel_ev,
+                **({"wizza_progress": True} if wizza_progress and self.engine_kind == "qwen4_native" else {}),
+                **({"_host_buffered": buffered} if getattr(self.engine, "supports_buffered", False) else {}),
             )
             return
         assert self.tok is not None
@@ -1605,7 +1665,7 @@ class _WizzaServerRuntime:
 
         tool_calls: list[dict[str, Any]] = []
         if tool_buf:
-            cleaned, tool_calls = parse_qwen4_tool_calls(tool_buf)
+            cleaned, tool_calls = parse_qwen4_tool_calls(tool_buf, tools)
             if cleaned:
                 yield ("content", cleaned)
             if tool_calls:
@@ -1832,6 +1892,12 @@ class WizzaHTTPHandler(BaseHTTPRequestHandler):
             eng_now = rt.log_parser.poll(compact=compact)
             if hasattr(rt.engine, "telemetry_overlay"):
                 eng_now = {**eng_now, **rt.engine.telemetry_overlay()}
+            if rt.engine_kind in ("nemo_native", "muse_native", "qwen4_native"):
+                eng_now["recent_logs"] = []
+                if not compact:
+                    events = display.recent()
+                    eng_now["log_events"] = events
+                    eng_now["recent_logs"] = [f"{e['time']}  {e['tag']:<7} {e['message']}" for e in events]
             model_state = rt.engine.model_state_snapshot()
             with rt.series_lock:
                 history = {k: list(v) for k, v in rt.gpu_series.items()}
@@ -1844,7 +1910,7 @@ class WizzaHTTPHandler(BaseHTTPRequestHandler):
             disp_host = "127.0.0.1" if rt.host in ("0.0.0.0", "::", "") else rt.host
             self._send_json(200, {
                 "status": "online" if rt.engine.loaded else "loading",
-                "engine": str(rt.cfg.get("engine_brand") or "WIZZA ENGINE v2.5.19 | HYPERCORE"),
+                "engine": str(rt.cfg.get("engine_brand") or "WIZZA ENGINE v2.5.20 | HYPERCORE"),
                 "model": rt.model,
                 "aliases": list(rt.aliases),
                 "max_context": rt.engine.max_context,
@@ -1880,7 +1946,7 @@ class WizzaHTTPHandler(BaseHTTPRequestHandler):
         if p == "/api/wizza/architecture":
             disp_host = "127.0.0.1" if rt.host in ("0.0.0.0", "::", "") else rt.host
             self._send_json(200, {
-                **ARCHITECTURE_SPEC,
+                **_active_architecture(rt),
                 "autotune": _active_tune(rt),
                 "openai_base_url": f"http://{disp_host}:{rt.port}/v1",
                 "endpoints": [
@@ -2007,7 +2073,9 @@ class WizzaHTTPHandler(BaseHTTPRequestHandler):
         raw_max = body.get("max_completion_tokens") if body.get("max_completion_tokens") is not None else body.get("max_tokens")
         max_tokens = _output_limit(rt.engine.max_context, raw_max)
         stream = bool(body.get("stream", False))
-        include_usage = bool((body.get("stream_options") or {}).get("include_usage", True))
+        options = body.get("stream_options") or {}
+        include_usage = bool(options.get("include_usage", True))
+        progress = stream and options.get("wizza_progress") is True
         ctk = body.get("chat_template_kwargs") if isinstance(body.get("chat_template_kwargs"), dict) else {}
         reasoning_effort = _request_effort(body)
         enable_thinking = body.get("enable_thinking", ctk.get("enable_thinking"))
@@ -2022,6 +2090,8 @@ class WizzaHTTPHandler(BaseHTTPRequestHandler):
         try:
             gen = rt.generate_chat_stream(
                 messages,
+                buffered=not stream,
+                wizza_progress=progress,
                 max_tokens=max_tokens,
                 sampling=sampling,
                 tools=tools,
@@ -2083,12 +2153,13 @@ class WizzaHTTPHandler(BaseHTTPRequestHandler):
 
             for kind, val in gen:
                 _ensure_sse()
-                if kind in ("content", "reasoning"):
+                if kind in ("content", "reasoning") or (progress and kind == "tool_preview"):
                     delta: dict[str, Any] = {}
                     if not role_sent:
                         delta["role"] = "assistant"
                         role_sent = True
-                    delta["content" if kind == "content" else "reasoning_content"] = val
+                    field = {"content": "content", "reasoning": "reasoning_content", "tool_preview": "wizza_tool_delta"}[kind]
+                    delta[field] = val
                     chunk = {
                         "id": cid,
                         "object": "chat.completion.chunk",
@@ -2139,6 +2210,8 @@ class WizzaHTTPHandler(BaseHTTPRequestHandler):
                                 "completion_tokens_details": _completion_details(val),
                             },
                         }
+                        if progress and val.get("decode_ms", 0) > 0:
+                            uchunk["usage"]["wizza_decode"] = {"tokens": val["decode_tokens"], "ms": val["decode_ms"]}
                         self._sse_send(f"data: {json.dumps(uchunk, ensure_ascii=False)}\n\n")
                     self._sse_send("data: [DONE]\n\n")
                     done_sent = True
@@ -2199,6 +2272,7 @@ class WizzaHTTPHandler(BaseHTTPRequestHandler):
         try:
             gen = rt.generate_chat_stream(
                 chat_body["messages"],
+                buffered=not stream,
                 max_tokens=max_tokens,
                 sampling=sampling,
                 reasoning_effort=_request_effort(body) or "none",
@@ -2286,7 +2360,7 @@ class WizzaHTTPHandler(BaseHTTPRequestHandler):
         text_parts: list[str] = []
         done_meta: dict[str, Any] = {}
         for kind, val in rt.generate_chat_stream(
-            msgs, max_tokens=max_tokens, sampling=sampling, reasoning_effort=_request_effort(body),
+            msgs, buffered=True, max_tokens=max_tokens, sampling=sampling, reasoning_effort=_request_effort(body),
             enable_thinking=body.get("enable_thinking"),
             requested_thinking_budget=body.get("reasoning_budget_tokens"),
             qwen4_native=body.get("qwen4_native") is True,
@@ -2396,6 +2470,7 @@ class WizzaHTTPHandler(BaseHTTPRequestHandler):
         try:
             gen = rt.generate_chat_stream(
                 oai_msgs,
+                buffered=not stream,
                 max_tokens=max_tokens,
                 sampling=sampling,
                 tools=oai_tools,
@@ -2577,13 +2652,19 @@ def _print_online(rt, cfg, tune_report, disp_host, port, use_color):
     vram = (f"{v_used_g:.1f}/{v_tot_g:.1f} GiB ({v_free_m} MiB free)"
             if v_tot_g and gpu_now.get("mem_used") is not None else "unavailable")
     print(f"[wizza] ONLINE  {rt.gpu_name} [{rt.gpu_arch}]  |  VRAM {vram}{therm_str}", flush=True)
-    if rt.family == "muse-glimmer":
+    if rt.engine_kind == "muse_native":
+        ram = f"{ram_used:.1f}/{ram_tot:.1f} GiB" if ram_tot and sys_now.get("ram_used_gib") is not None else "unavailable"
+        res_l = int(eng_now.get("resident_layers") or 52)
+        sp_l = int(eng_now.get("spilled_layers") or 0)
+        place_s = f"{res_l}/52 GPU resident" if sp_l == 0 else f"{res_l}/52 GPU + {sp_l} async-spilled"
+        print(f"[wizza] MEMORY  RAM {ram}  |  100% Wizza Muse CUDA v2 · {place_s}", flush=True)
+    elif rt.family == "muse-glimmer":
         ram = f"{ram_used:.1f}/{ram_tot:.1f} GiB" if ram_tot and sys_now.get("ram_used_gib") is not None else "unavailable"
         print(f"[wizza] MEMORY  RAM {ram}  |  {dense_label(cfg)} · {placement(cfg)}", flush=True)
-    elif rt.engine_kind in ("llamacpp", "nemo_native"):
+    elif rt.engine_kind in ("llamacpp", "nemo_native", "qwen4_native"):
         print(
             f"[wizza] MEMORY  RAM {ram_used:.1f}/{ram_tot:.1f} GiB  |  "
-            f"GPU MoE Cache {cache_gib:.2f} GiB ({slots_act}/{slots_tot} MoE layers covered)",
+            f"GPU MoE Cache {slots_act}/{slots_tot} slots",
             flush=True,
         )
     else:
@@ -2593,7 +2674,13 @@ def _print_online(rt, cfg, tune_report, disp_host, port, use_color):
             flush=True,
         )
     kv_label = (tune_report.kv_mode if tune_report else "int8").upper()
-    if rt.family == "muse-glimmer":
+    if rt.engine_kind == "muse_native":
+        print(
+            f"[wizza] ENGINE  Context {rt.engine.max_context:,} tok ({kv_label} Paged KV)  |  "
+            f"Mode {eng_now.get('drafter') or cfg.get('drafter_label') or tune_report.drafter_label}",
+            flush=True,
+        )
+    elif rt.family == "muse-glimmer":
         print(f"[wizza] ENGINE  Context {kv_act:,} active / {rt.engine.max_context:,} max  |  {kv_label} KV  |  {draft_label(cfg)}", flush=True)
     else:
         print(
@@ -2628,7 +2715,7 @@ def apply_context_cap(cfg, report, cap):
     if cap not in CONTEXT_CAPS:
         raise ValueError("Unsupported context cap")
     args = cfg["args"]
-    llama = str(cfg.get("engine_kind", "")).lower() in ("llamacpp", "nemo_native")
+    llama = str(cfg.get("engine_kind", "")).lower() in ("llamacpp", "nemo_native", "muse_native", "qwen4_native")
     flags = ("-c", "--ctx-size") if llama else ("--max-context", "--max-ctx", "--context")
     indices = [i + 1 for i, arg in enumerate(args) if arg in flags]
     limits = [report.max_context, *(int(args[i]) for i in indices)]
@@ -2638,6 +2725,10 @@ def apply_context_cap(cfg, report, cap):
     if llama and cfg.get("desktop_context") == cap and cfg.get("family") in ("muse-glimmer", "nemochonk"):
         if not indices or any(limit != cap for limit in limits):
             raise ValueError("The selected context does not match the AutoTune plan.")
+        length = cap
+    elif cfg.get("engine_kind") == "qwen4_native":
+        if cfg.get("qwen4_native_ctx") != cap:
+            raise ValueError("The selected native context does not match the model plan")
         length = cap
     elif cap > 262144 or flash:
         from wizza_router import inspect_gguf
@@ -2665,10 +2756,9 @@ def apply_context_cap(cfg, report, cap):
 
 def main(argv: list[str] | None = None) -> int:
     use_color = _install_wizza_console()
-    ap = argparse.ArgumentParser(description="Wizza Engine v2.5.19 | Standalone HyperCore Gateway")
-    ap.add_argument("--config", default=str(WIZZA_ROOT / "config" / "wizza-qwen4-hyper.json"))
+    ap = argparse.ArgumentParser(description="Wizza Engine v2.5.20 | Standalone HyperCore Gateway")
+    ap.add_argument("--config")
     ap.add_argument("--model", default=None, help="Auto-route any model name, folder in models/, or .gguf path")
-    ap.add_argument("--mode", default="focus", choices=["focus", "hyper", "turbo", "lossless"], help="HyperCore tuning mode when auto-routing qwen4exp")
     ap.add_argument("--host", default=None)
     ap.add_argument("--port", type=int, default=None)
     ap.add_argument("--engine", default="wizza")
@@ -2678,14 +2768,27 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--context-cap", type=int, choices=CONTEXT_CAPS)
     ap.add_argument("--shutdown-timeout", type=float, default=15.0)
     args, _unknown = ap.parse_known_args(argv)
+    from wizza_router import NEMO_NAMES, nemo_cli
+    if (args.model or "").lower() in NEMO_NAMES:
+        try:
+            remaining, nano_env = nemo_cli(WIZZA_ROOT, _unknown)
+            if remaining:
+                ap.error("Unknown Nano arguments " + " ".join(remaining))
+            os.environ.update(nano_env)
+        except ValueError as exc:
+            ap.error(str(exc))
 
     route_msg: str | None = None
-    if args.model:
-        raw_cfg, cfg_path, route_msg = build_auto_config(args.model, WIZZA_ROOT, mode=args.mode)
+    if args.model or not args.config:
+        raw_cfg, cfg_path, route_msg = build_auto_config(args.model or "qwen4", WIZZA_ROOT)
     else:
         cfg_path = Path(args.config)
-        if cfg_path.resolve() == (WIZZA_ROOT / "config/wizza-qwen38-flashnext.json").resolve():
+        if cfg_path.resolve() == (WIZZA_ROOT / "config/wizza-muse-glimmer-30b.json").resolve():
+            raw_cfg, cfg_path, route_msg = build_auto_config("muse", WIZZA_ROOT)
+        elif cfg_path.resolve() == (WIZZA_ROOT / "config/wizza-qwen38-flashnext.json").resolve():
             raw_cfg, cfg_path, route_msg = build_auto_config("flashnext", WIZZA_ROOT)
+        elif cfg_path.resolve() == (WIZZA_ROOT / "config/wizza-mistral5-nano.json").resolve():
+            raw_cfg, cfg_path, route_msg = build_auto_config("nemo", WIZZA_ROOT)
         else:
             raw_cfg = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
     if not args.no_draft:
@@ -2693,6 +2796,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.context_cap and raw_cfg.get("family") in ("nemochonk", "muse-glimmer"):
         # Include the chosen window in the KV and layer placement budget.
         raw_cfg["desktop_context"] = args.context_cap
+    if args.context_cap and (raw_cfg.get("family") in ("qwen4", "flashnext") or raw_cfg.get("arch") == "qwen4exp"):
+        raw_cfg["qwen4_native_ctx"] = args.context_cap
     if args.reasoning_budget_tokens is not None:
         raw_cfg["reasoning_budget_tokens"] = args.reasoning_budget_tokens
     try:
@@ -2700,10 +2805,20 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         ap.error(str(exc))
     cfg, tune_report = auto_tune_config(raw_cfg, WIZZA_ROOT, cfg_path=cfg_path)
+    from wizza_autotune import select_qwen_pipeline
+    if select_qwen_pipeline(cfg, WIZZA_ROOT, os.environ):
+        os.environ.setdefault("WIZZA_Q4_LEARN", "1")
+        tune_report.changes.append(f"{cfg.get('family', 'qwen4')} native pipeline · local build verified")
     apply_context_cap(cfg, tune_report, args.context_cap)
     if args.no_draft and cfg.get("engine_kind") == "nemo_native":
         cfg.update(nemo_draft=None, nemo_race=False, drafter_label="Target only")
         tune_report.drafter_label = "Target only"
+    elif args.no_draft and cfg.get("engine_kind") == "muse_native":
+        cfg.update(muse_draft=None, drafter_label="Wizza Muse CUDA · Direct")
+        tune_report.drafter_label = "Wizza Muse CUDA · Direct"
+    elif args.no_draft and cfg.get("engine_kind") == "qwen4_native":
+        cfg.update(dflash2_pack=None, disable_qwen_draft=True, drafter_label="Wizza Qwen4/FlashNext CUDA · Direct")
+        tune_report.drafter_label = "Wizza Qwen4/FlashNext CUDA · Direct"
     elif args.no_draft:
         if cfg.get("engine_kind") == "llamacpp" or "--native" not in cfg["args"]:
             ap.error("--no-draft requires a native Qwen4 or Flash Next target")
@@ -2734,44 +2849,61 @@ def main(argv: list[str] | None = None) -> int:
         if not msg.startswith("Muse Dense v2 ·"):
             print(f"[wizza] DENSE     {msg}", flush=True)
 
-    if cfg.get("_auto_remote"):
-        from wizza_router import choose_remote_worker
-        cfg = choose_remote_worker(cfg, WIZZA_ROOT)
-    from wizza_decode_tune import record_load_failure, tune as tune_decode
-    untuned = cfg
-    def notify_trial(msg):
-        print(f"[wizza] {msg}", flush=True)
-
-    if args.no_draft:
-        notify_trial("Native target only · speculative decoding disabled for comparison")
-    elif cfg.get("_auto_remote"):
-        from wizza_multigpu import tune as tune_link
-        cfg = tune_link(cfg, tune_report, WIZZA_ROOT, notify_trial)
+    is_inproc_native = cfg.get("engine_kind") in ("nemo_native", "muse_native", "qwen4_native")
+    if is_inproc_native:
+        decode_trial = False
+        draft_trial = False
+        class _NoFallback:
+            fallback = None
+        worker_choice = _NoFallback()
+        dense_plan = cfg
+        muse_policy = None
     else:
-        cfg = tune_decode(cfg, raw_cfg, tune_report, WIZZA_ROOT, notify_trial)
-    decode_trial = cfg is not untuned
-    import wizza_native_draft as native_draft
-    before_draft = cfg
-    if not args.no_draft:
-        cfg = native_draft.tune(cfg, raw_cfg, tune_report, WIZZA_ROOT, notify_trial)
-    draft_trial = cfg is not before_draft
-    import wizza_worker_tune as workers
-    worker_choice = workers.select(cfg, raw_cfg, tune_report, WIZZA_ROOT, notify_trial)
-    cfg = worker_choice.config
-    dense_plan = cfg
-    cfg = prepare_dense(cfg, WIZZA_ROOT, tune_report, dense_progress)
-    muse_policy = None
-    if cfg.get("family") == "muse-glimmer":
-        import wizza_muse_tune
-        muse_policy = wizza_muse_tune.select(dense_plan, cfg, WIZZA_ROOT, tune_report, notify_trial)
-        if muse_policy:
-            cfg = dict(muse_policy.plans[muse_policy.active])
+        if cfg.get("_auto_remote"):
+            from wizza_router import choose_remote_worker
+            cfg = choose_remote_worker(cfg, WIZZA_ROOT)
+        from wizza_decode_tune import record_load_failure, tune as tune_decode
+        untuned = cfg
+        def notify_trial(msg):
+            print(f"[wizza] {msg}", flush=True)
+
+        if args.no_draft:
+            notify_trial("Native target only · speculative decoding disabled for comparison")
+        elif cfg.get("_auto_remote"):
+            from wizza_multigpu import tune as tune_link
+            cfg = tune_link(cfg, tune_report, WIZZA_ROOT, notify_trial)
+        else:
+            cfg = tune_decode(cfg, raw_cfg, tune_report, WIZZA_ROOT, notify_trial)
+        decode_trial = cfg is not untuned
+        import wizza_native_draft as native_draft
+        before_draft = cfg
+        if not args.no_draft:
+            cfg = native_draft.tune(cfg, raw_cfg, tune_report, WIZZA_ROOT, notify_trial)
+        draft_trial = cfg is not before_draft
+        import wizza_worker_tune as workers
+        worker_choice = workers.select(cfg, raw_cfg, tune_report, WIZZA_ROOT, notify_trial)
+        import wizza_hypercore_v3
+        worker_choice = wizza_hypercore_v3.select(worker_choice, raw_cfg, tune_report, WIZZA_ROOT, notify_trial)
+        cfg = worker_choice.config
+        dense_plan = cfg
+        if cfg.get("engine_kind") != "muse_native":
+            cfg = prepare_dense(cfg, WIZZA_ROOT, tune_report, dense_progress)
+        muse_policy = None
+        if cfg.get("family") == "muse-glimmer" and cfg.get("engine_kind") != "muse_native":
+            import wizza_muse_tune
+            muse_policy = wizza_muse_tune.select(dense_plan, cfg, WIZZA_ROOT, tune_report, notify_trial)
+            if muse_policy:
+                cfg = dict(muse_policy.plans[muse_policy.active])
     _print_wizza_banner(cfg_path, cfg, host, port, use_color)
     if cfg.get("engine_kind") == "nemo_native":
-        route_msg = f"NemoChonk -> Native HyperCore v2 ({cfg['exe']})"
+        route_msg = f"NemoChonk -> 100% Wizza Native CUDA v2 ({cfg['exe']})"
+    elif cfg.get("engine_kind") == "muse_native":
+        route_msg = f"Muse Glimmer -> 100% Wizza Native CUDA v2 ({cfg['exe']})"
+    elif cfg.get("engine_kind") == "qwen4_native":
+        route_msg = f"{cfg.get('family', 'qwen4').title()} -> 100% Wizza Native CUDA v2 ({cfg['exe']})"
     if route_msg and sys.platform.startswith("linux"):
         route_msg = route_msg.replace("wizza-gguf.exe", "wizza-gguf").replace("wizza-engine.exe", "wizza-engine")
-    if route_msg and cfg.get("family") != "muse-glimmer":
+    if route_msg and (cfg.get("family") != "muse-glimmer" or cfg.get("engine_kind") == "muse_native"):
         print(f"[wizza] ROUTER    {route_msg}", flush=True)
     for line in console_plan(cfg, tune_report):
         print(line, flush=True)
@@ -2779,6 +2911,8 @@ def main(argv: list[str] | None = None) -> int:
     while True:
         rt = _WizzaServerRuntime(cfg, cfg_path, host, port, autotune=tune_report)
         try:
+            if is_inproc_native:
+                display.event("BOOT", f"{cfg['family']} · Native v2 · {cfg['max_context']:,} context")
             rt.engine.start(ready_timeout_s=float(cfg.get("engine_ready_s") or 300.0))
             if hasattr(rt.engine, "native_drafter"):
                 tune_report.drafter_label = rt.engine.native_drafter
@@ -2789,6 +2923,22 @@ def main(argv: list[str] | None = None) -> int:
                 tune_report.adaptive_draft = bool(rt.engine.decoder.draft)
                 tune_report.prefill_chunk = str(rt.engine.decoder.width)
                 tune_report.calibration = rt.engine.tuning["source"]
+            elif rt.engine_kind == "muse_native" and getattr(rt.engine, "decoder", None):
+                tune_report.drafter_label = rt.engine.cfg["drafter_label"]
+                tune_report.adaptive_draft = bool(rt.engine.decoder.has_draft)
+                tune_report.prefill_chunk = str(rt.engine.decoder.max_batch)
+            elif rt.engine_kind == "qwen4_native" and getattr(rt.engine, "decoder", None):
+                tune_report.drafter_label = rt.engine.cfg["drafter_label"]
+                tune_report.adaptive_draft = bool(rt.engine.decoder.has_draft)
+                tune_report.prefill_chunk = "8"
+            rt.runtime_logger.info(
+                "server_online",
+                engine_kind=rt.engine_kind,
+                family=rt.family,
+                model=rt.model,
+                port=port,
+                log_file=rt.log_path.name,
+            )
             if muse_policy:
                 rt.engine._muse_policy = muse_policy
                 muse_policy.check_loaded(rt.engine)

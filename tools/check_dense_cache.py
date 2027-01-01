@@ -138,7 +138,9 @@ class Tests(unittest.TestCase):
 
     def test_menu_and_siblings(self):
         (self.root / "bin").mkdir()
-        (self.root / "bin/wizza-gguf.exe").touch()
+        native = self.root / tune.MUSE_NATIVE_REL
+        native.parent.mkdir(parents=True)
+        native.touch()
         (self.folder/"dflash-other.gguf").touch()
         other = self.folder/"Muse-Glimmer-Q6_K.gguf"
         fixture(other, self.rows)
@@ -146,7 +148,8 @@ class Tests(unittest.TestCase):
             dm = launcher._file_model(self.path)
             self.assertIn("Dense v2 Auto", launcher._label(dm))
             self.assertIsNone(dm.dflash2_path)
-            cfg = json.loads(launcher._prepare(dm, "focus").read_text(encoding="utf8"))
+            cfg = json.loads(launcher._prepare(dm).read_text(encoding="utf8"))
+            self.assertEqual(cfg["exe"], tune.MUSE_NATIVE_REL.as_posix())
             self.assertTrue(cfg["dense_autopack"])
             self.assertNotIn("-md", cfg["args"])
             self.assertEqual((self.root/cfg["args"][1]).resolve(), self.path)

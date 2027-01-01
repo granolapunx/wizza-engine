@@ -1,0 +1,8 @@
+NemoChonk DFlash2
+2026 - Mistral. TensorFold draft, converted to compact mixed GGUF with a separate index by Wizza. See TensorFold-LICENSE.md for the Mistral 5 Ecosystem Open-Weight License and its conditions.
+https://huggingface.co/TensorFold/NemoChonk-Nano-95B-A7B-DFlash2/tree/58774b4a72a121a0ed1dfdb33de1504649b11a3f
+
+Muse Glimmer DFlash2
+Derived from AtomicChat dflash-Muse-Glimmer-1.5-30B-Q4_0.gguf. Wizza converted the 15 feed-forward matrices to IQ2_S. See Muse-LICENSE.txt for Apache License 2.0.
+https://huggingface.co/AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF
+Original SHA256 ade49be1cfe1eb9c697431ebd0c86533529207ce19bebc8b98d1ecabe755611a

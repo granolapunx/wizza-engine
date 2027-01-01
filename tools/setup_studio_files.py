@@ -29,8 +29,7 @@ def run(*args):
 def install():
     encoder = "strata-vision.exe" if sys.platform == "win32" else "strata-vision"
     if not any((loc / encoder).is_file() for loc in (root / "bin", vision)):
-        sys.exit("Missing CPU vision encoder. Restore the matching Wizza Windows or Linux runtime"
-                 + ("." if sys.platform == "win32" else " or build it with native-v2/build-linux-vision.sh."))
+        sys.exit("Missing CPU vision encoder. Restore the matching Wizza Windows or Linux runtime.")
     vision.mkdir(exist_ok=True, parents=True)
     if not projector.exists() or checksum(projector) != digest:
         part = projector.with_suffix(".gguf.part")

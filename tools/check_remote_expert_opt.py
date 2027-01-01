@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CORE = ROOT / "native-v2/engine/src/core"
+CORE = ROOT / "native-v2/runtime/src/core"
 
 
 def main() -> int:

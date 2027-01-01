@@ -32,10 +32,9 @@ class LauncherTests(unittest.TestCase):
         (self.root / "bin").mkdir()
         (self.root / "bin" / "wizza-engine.exe").touch()
         (self.root / "config").mkdir()
-        for mode in app.MODES:
-            (self.root / "config" / f"wizza-qwen4-{mode}.json").write_text(json.dumps({
-                "model_name": "wizza/qwen4", "exe": "bin/wizza-engine.exe", "args": ["--native", str(self.main)],
-            }))
+        (self.root / "config/wizza-qwen4-focus.json").write_text(json.dumps({
+            "model_name": "wizza/qwen4", "exe": "bin/wizza-engine.exe", "args": ["--native", str(self.main)],
+        }))
         self.hw = SimpleNamespace(primary_gpu=None, ram_total_gib=64, logical_cores=16)
         self.live = {"status": "offline"}
         for mock in (
@@ -63,17 +62,33 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(app._interactive(False), 0)
         return start, out.getvalue()
 
-    def test_default_start_and_adv_modes(self):
-        launch, text = self.run_keys("")
+    def test_autotune_ignores_old_selection_mode(self):
+        choice = self.root / "cache/launcher/selection.json"
+        choice.parent.mkdir(parents=True)
+        choice.write_text(json.dumps({"model": str(self.main), "mode": "turbo"}))
+        launch, text = self.run_keys("4", "0", "")
         self.assertEqual(launch.call_args.args[0].name, "wizza-qwen4-focus.json")
-        self.assertNotIn("Turbo", text)
-        self.assertNotIn("Hyper", text)
-        launch, _ = self.run_keys("4", "m", "3", "")
-        self.assertEqual(launch.call_args.args[0].name, "wizza-qwen4-turbo.json")
-        launch, _ = self.run_keys("m", "2", "")
-        self.assertEqual(launch.call_args.args[0].name, "wizza-qwen4-lossless.json")
-        launch, _ = self.run_keys("")
-        self.assertEqual(launch.call_args.args[0].name, "wizza-qwen4-lossless.json")
+        self.assertIn("AutoTune", text)
+        for label in ("Change mode", "Inference mode", "Turbo", "Hyper", "Lossless", "Focus"):
+            self.assertNotIn(label, text)
+        self.assertTrue(app._same({"model":"wizza/qwen4", "autotune":{"preset":"qwen4"}}, app._library()[0]))
+
+    def test_muse_requires_only_native_library(self):
+        from wizza_autotune import MUSE_NATIVE_REL
+        file = self.main.with_name("Muse-Glimmer-IQ2_S.gguf")
+        file.touch()
+        info = router.GgufInfo(path=file, arch="muse-glimmer", name="Muse", block_count=52, context_length=262144)
+        with patch.object(router, "inspect_gguf", return_value=info), patch.object(router, "find_dflash2", return_value=None), patch.object(self.hw, "visible_gpus", return_value=[], create=True):
+            model = router.describe_model(self.root, file, file.parent, info)
+            lib = self.root / MUSE_NATIVE_REL
+            lib.parent.mkdir(parents=True)
+            lib.touch()
+            cfg = json.loads(app._prepare(model).read_text())
+            self.assertEqual(cfg["engine_kind"], "muse_native")
+            self.assertEqual(cfg["exe"], MUSE_NATIVE_REL.as_posix())
+            self.assertNotIn("wizza-gguf", json.dumps(cfg))
+            self.assertEqual(self.root / cfg["muse_target"], file)
+            self.assertEqual(app._identity(model), cfg["model_name"])
 
     def test_qwen4_embedded_ple_and_variant_labels(self):
         for variant, mixed in (("RCO", True), ("GSQ", False)):
@@ -89,7 +104,6 @@ class LauncherTests(unittest.TestCase):
                     patch.object(router.q4, "shared_assets", return_value={"dflash2_path": self.main}):
                 model = router.describe_model(self.root, file, file.parent, info)
             self.assertEqual(app._label(model), f"Qwen4 35B A3B  ·  Q4_K_M  ·  {variant}")
-            self.assertEqual(app._has_modes(model), not mixed)
             self.assertEqual(model.backend, "universal" if mixed else "hypercore")
             if mixed:
                 self.assertIsNone(model.dflash2_path)
@@ -133,10 +147,10 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(cfg["env"]["WIZZA_ROUTE_PRIOR"], "0")
 
     def test_cancel_and_missing_choice(self):
-        launch, _ = self.run_keys("2", "1", "0", "0")
+        launch, _ = self.run_keys("2", "0", "0")
         launch.assert_not_called()
         self.assertFalse((self.root / "cache").exists())
-        self.run_keys("2", "1", "1", "0")
+        self.run_keys("2", "1", "0")
         self.main.unlink()
         launch, text = self.run_keys("0")
         launch.assert_not_called()
@@ -244,7 +258,7 @@ class LauncherTests(unittest.TestCase):
         with patch.object(app, "_enable_ansi"), patch.object(app, "_launch_mode", return_value=0) as start:
             for key in ("focus","hyper","turbo","lossless","flashnext","mistral5","muse"):
                 self.assertEqual(app.main([key]), 0)
-                self.assertEqual(start.call_args.args[0], key)
+                self.assertEqual(start.call_args.args[0], "qwen4" if key in ("focus", "turbo", "hyper", "lossless") else key)
 
 
 if __name__ == "__main__":

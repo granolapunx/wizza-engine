@@ -24,7 +24,7 @@ from wizza_autotune import _has_native_nemo, auto_tune_config, format_autotune_l
 import wizza_nemo as nemo
 from wizza_engine import WizzaWinSys
 from wizza_menu import Console, host_specs, performance, telemetry
-from wizza_router import (DiscoveredModel, build_auto_config, check_model_files,
+from wizza_router import (NEMO_NAMES, nemo_cli, nemo_primary, DiscoveredModel, build_auto_config, check_model_files,
                           describe_model, discover_models, inspect_gguf)
 
 # ---------------------------------------------------------------------------
@@ -175,21 +175,26 @@ def _stop_if_running(label: str, color: bool) -> None:
 
 def _launch_mode(mode: str, color: bool, extra_args: list[str] | None = None, extra_env: dict[str, str] | None = None) -> int:
     cfg_map = {
-        "focus": ("FOCUS", WIZZA_ROOT / "config" / "wizza-qwen4-focus.json"),
-        "turbo": ("TURBO", WIZZA_ROOT / "config" / "wizza-qwen4-turbo.json"),
-        "hyper": ("HYPER", WIZZA_ROOT / "config" / "wizza-qwen4-hyper.json"),
-        "lossless": ("LOSSLESS", WIZZA_ROOT / "config" / "wizza-qwen4-lossless.json"),
+        "qwen4": ("QWEN4", WIZZA_ROOT / "config" / "wizza-qwen4-focus.json"),
         "flashnext": ("QWEN 3.8 FLASH-NEXT", WIZZA_ROOT / "config" / "wizza-qwen38-flashnext.json"),
-        "mistral5": ("MISTRAL 5 NANO", WIZZA_ROOT / "config" / "wizza-mistral5-nano.json"),
+        "mistral5": ("WIZZA NANO", WIZZA_ROOT / "config" / "wizza-mistral5-nano.json"),
         "muse": ("MUSE GLIMMER", WIZZA_ROOT / "config" / "wizza-muse-glimmer-30b.json"),
     }
     label, cfg_path = cfg_map[mode]
-    if mode in ("focus", "turbo", "lossless", "hyper"):
+    if mode == "mistral5":
+        if not _has_native_nemo(WIZZA_ROOT):
+            raise ValueError(f"Missing {nemo.NATIVE}. Build native-v2/nemo/build.py")
+        target = nemo_primary(WIZZA_ROOT, (extra_env or {}).get("WIZZA_NEMO_TARGET"))
+        check_model_files(target)
+        # Pin the resolved file across the restart. Use the same named recipe as Linux.
+        extra_env = dict(extra_env or {}, WIZZA_NEMO_TARGET=str(target))
+        extra_args = ["--model", "nemo", *(extra_args or [])]
+    if mode == "qwen4":
         models = [m for m in _library() if _qwen(m)]
         if models:
-            selected, _, _ = _restore(models)
-            cfg_path = _prepare(selected if selected and _qwen(selected) else models[0], mode)
-    if not cfg_path.is_file():
+            selected, _ = _restore(models)
+            cfg_path = _prepare(selected if selected and _qwen(selected) else models[0])
+    if mode != "mistral5" and not cfg_path.is_file():
         return _launch_auto(mode, color)
 
     _stop_if_running(label, color)
@@ -227,7 +232,7 @@ def _serve(cmd: list[str], env: dict) -> int:
 
 def _run_config(cfg_path: Path, label: str, color: bool,
                 extra_args: list[str] | None = None, extra_env: dict[str, str] | None = None) -> int:
-    _set_title(f"WIZZA ENGINE v2.5.19 - {label} LIVE CONSOLE (http://127.0.0.1:8090/)")
+    _set_title(f"WIZZA ENGINE v2.5.20 - {label} LIVE CONSOLE (http://127.0.0.1:8090/)")
     env = dict(os.environ)
     env["WIZZA_COLOR"] = "1" if color else "0"
     env["PYTHONUTF8"] = "1"
@@ -235,7 +240,9 @@ def _run_config(cfg_path: Path, label: str, color: bool,
     if extra_env:
         env.update(extra_env)
 
-    cmd = [sys.executable, str(WIZZA_ROOT / "server" / "wizza_server.py"), "--config", str(cfg_path)]
+    cmd = [sys.executable, str(WIZZA_ROOT / "server" / "wizza_server.py")]
+    if not extra_args or extra_args[:1] != ["--model"]:
+        cmd.extend(["--config", str(cfg_path)])
     if extra_args:
         cmd.extend(extra_args)
     try:
@@ -245,9 +252,9 @@ def _run_config(cfg_path: Path, label: str, color: bool,
     return rc
 
 
-def _launch_auto(target: str, color: bool, mode: str = "focus") -> int:
+def _launch_auto(target: str, color: bool) -> int:
     try:
-        cfg, _cp, route_msg = build_auto_config(target, WIZZA_ROOT, mode=mode)
+        cfg, _cp, route_msg = build_auto_config(target, WIZZA_ROOT)
     except Exception as exc:
         print(_c(f"[wizza] ERROR: {exc}", (255, 85, 85), True, color))
         return 1
@@ -255,12 +262,12 @@ def _launch_auto(target: str, color: bool, mode: str = "focus") -> int:
     if cfg.get("family") != "muse-glimmer":
         print(f"\n{_grad('[wizza]', bold=True, color=color)} {_c(route_msg, (165, 255, 115), True, color)}", flush=True)
     _stop_if_running(label, color)
-    _set_title(f"WIZZA ENGINE v2.5.19 - {label} (AUTO-ROUTER)")
+    _set_title(f"WIZZA ENGINE v2.5.20 - {label} (AUTO-ROUTER)")
     env = dict(os.environ)
     env["WIZZA_COLOR"] = "1" if color else "0"
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
-    cmd = [sys.executable, str(WIZZA_ROOT / "server" / "wizza_server.py"), "--model", str(target), "--mode", mode]
+    cmd = [sys.executable, str(WIZZA_ROOT / "server" / "wizza_server.py"), "--model", str(target)]
     try:
         return _serve(cmd, env)
     except KeyboardInterrupt:
@@ -271,12 +278,13 @@ def _print_discovered_models(color: bool) -> list[Any]:
     models = discover_models(WIZZA_ROOT)
     bar = "─" * 88
     print("\n  " + _grad(bar, bold=True, color=color))
-    print("  " + _grad("WIZZA UNIFIED AUTO-ROUTER — INSTALLED MODELS (models/)", bold=True, color=color))
+    print("  " + _grad("WIZZA UNIFIED AUTO-ROUTER — INSTALLED MODELS (lab)", bold=True, color=color))
     print("  " + _grad(bar, bold=True, color=color))
     if not models:
-        print("  " + _c("No models found in models/. Drop any .gguf file or Wizza pack into models/.", (255, 215, 60), False, color))
+        print("  " + _c("No models found. Check models-path.txt or WIZZA_MODELS.", (255, 215, 60), False, color))
     for i, dm in enumerate(models, start=1):
-        route_tag = _c("HYPERCORE", (205, 255, 35), True, color) if dm.backend == "hypercore" else _c("UNIVERSAL", (125, 235, 255), True, color)
+        route = {"hypercore": "HYPERCORE", "muse_native": "NATIVE"}.get(dm.backend, "UNIVERSAL")
+        route_tag = _c(route, (205, 255, 35) if route != "UNIVERSAL" else (125, 235, 255), True, color)
         feats = " · ".join(dm.features)
         if _qwen(dm):
             feats = _label(dm) + " · " + feats
@@ -287,13 +295,15 @@ def _print_discovered_models(color: bool) -> list[Any]:
             f"{_c(f'arch={dm.arch}', (130, 195, 145), False, color)}  "
             f"{_c(feats, (115, 215, 185), False, color)}"
         )
-    print("  " + _c("Tip: Drop any .gguf in models/ or run:  WIZZA.cmd run <path-to-any.gguf>", (120, 185, 130), False, color))
+    print("  " + _c("Library path: models-path.txt or WIZZA_MODELS. Run WIZZA.cmd run <path-to-any.gguf>", (120, 185, 130), False, color))
     print("  " + _grad(bar, bold=True, color=color) + "\n")
     return models
 
 
 def _preview_muse(plan, report):
     """Check the installed worker without stopping a session, compiling or packing files."""
+    if plan.get("engine_kind") == "muse_native":
+        return plan
     from wizza_console import option
     from wizza_dense_cache import native_worker
     from wizza_autotune import inspect_gguf_spec
@@ -309,10 +319,7 @@ def _print_all_presets_check(color: bool) -> None:
     print("  " + _grad("WIZZA SMART AUTO-HARDWARE TUNER — DIAGNOSTIC REPORT", bold=True, color=color))
     print("  " + _grad(bar, bold=True, color=color))
     presets = [
-        ("focus", WIZZA_ROOT / "config" / "wizza-qwen4-focus.json"),
-        ("turbo", WIZZA_ROOT / "config" / "wizza-qwen4-turbo.json"),
-        ("hyper", WIZZA_ROOT / "config" / "wizza-qwen4-hyper.json"),
-        ("lossless", WIZZA_ROOT / "config" / "wizza-qwen4-lossless.json"),
+        ("qwen4", WIZZA_ROOT / "config" / "wizza-qwen4-focus.json"),
         ("flashnext", WIZZA_ROOT / "config" / "wizza-qwen38-flashnext.json"),
         ("mistral5", WIZZA_ROOT / "config" / "wizza-mistral5-nano.json"),
         ("muse", WIZZA_ROOT / "config" / "wizza-muse-glimmer-30b.json"),
@@ -322,17 +329,17 @@ def _print_all_presets_check(color: bool) -> None:
             continue
         raw = json.loads(cp.read_text(encoding="utf-8-sig"))
         try:
-            if name == "flashnext":
+            if name in ("qwen4", "flashnext", "mistral5"):
                 # Preview the router's verified hardware plan without preparing any files.
                 raw, cp, _route = build_auto_config(name, WIZZA_ROOT, hw=hw, auto_pack=False)
-                if not raw.get("_flash_assets"):
+                if name == "flashnext" and raw.get("engine_kind") != "qwen4_native" and not raw.get("_flash_assets"):
                     print("  [FLASHNEXT] Select a supported Flash Next GGUF to prepare the native plan.")
                     continue
             _t, rep = auto_tune_config(raw, WIZZA_ROOT, cfg_path=cp, hw=hw)
         except (OSError, RuntimeError, ValueError) as exc:
             print(f"  {name}: {exc}")
             continue
-        if name == "muse":
+        if name == "muse" and _t.get("engine_kind") != "muse_native":
             from wizza_console import console_plan, dense_label
             preview = _preview_muse(_t, rep)
             print(_grad(f"  [MUSE     ] {dense_label(preview)}", bold=True, color=color))
@@ -343,7 +350,7 @@ def _print_all_presets_check(color: bool) -> None:
             for ln in format_autotune_lines(rep)[:2]:
                 print("  " + _c(ln, (115, 245, 130), False, color))
             print("  " + _c("─" * 88, (70, 120, 80), False, color))
-        tag = _c(f"[{name.upper():9s}]", (205, 255, 35) if name in ("focus", "turbo", "flashnext") else (85, 245, 140), True, color)
+        tag = _c(f"[{name.upper():9s}]", (205, 255, 35) if name in ("qwen4", "flashnext") else (85, 245, 140), True, color)
         print(
             f"  {tag} {rep.drafter_label:24s} | KV {rep.kv_mode:4s} ({rep.max_context // 1024:3d}K) | "
             f"Prefill {rep.prefill_chunk:10s} (ring={rep.prefill_ring}) | {rep.gdn_tc_label}"
@@ -361,11 +368,10 @@ def _print_status(color: bool) -> None:
     status, fields = performance(data, probe_hardware(WIZZA_ROOT))
     print(_c("  WIZZA ENGINE  " + status.upper(), (192, 255, 55), True, color))
     if status == "offline":
-        model, mode, hint = _restore(_library())
+        model, hint = _restore(_library())
         if model:
             fields.append(("Selected", _label(model)))
-            if _has_modes(model):
-                fields.append(("Mode", mode.title()))
+            fields.append(("Tuning", "AutoTune"))
         elif hint:
             fields.append(("Library", hint))
     elif status == "online":
@@ -374,16 +380,11 @@ def _print_status(color: bool) -> None:
         print(f"  {label:14}{value}")
 
 
-MODES = ("focus", "lossless", "turbo", "hyper")
 STUDIO = "http://127.0.0.1:8090/"
 
 
 def _qwen(model: DiscoveredModel) -> bool:
     return model.arch == "qwen4exp" and model.block_count == 40
-
-
-def _has_modes(model: DiscoveredModel) -> bool:
-    return _qwen(model) and model.backend == "hypercore"
 
 
 def _label(model: DiscoveredModel) -> str:
@@ -393,6 +394,8 @@ def _label(model: DiscoveredModel) -> str:
     if not model.config_file and _qwen(model):
         name = name.removesuffix("-Uncensored")
     quant = re.search(r"(?i)(?:^|[._-])(I?Q\d(?:_[A-Z0-9]+){1,2})(?=[.-]|$)", model.primary_gguf.name)
+    if model.arch == "nemochonk" and "UD-Q3_K_XL" in model.primary_gguf.name.upper():
+        name = "NemoChonk Nano 95B A7B  ·  UD-Q3_K_XL"
     if quant and quant[1].lower() not in name.lower():
         name += "  ·  " + quant[1].upper()
     if _qwen(model):
@@ -427,25 +430,24 @@ def _write_json(path: Path, obj: dict) -> None:
         tmp.unlink(missing_ok=True)
 
 
-def _save_choice(model: DiscoveredModel, mode: str) -> None:
+def _save_choice(model: DiscoveredModel) -> None:
     path = model.primary_gguf
     if path.is_relative_to(WIZZA_ROOT):
         path = path.relative_to(WIZZA_ROOT)
-    _write_json(WIZZA_ROOT / "cache/launcher/selection.json", {"model": str(path), "mode": mode})
+    _write_json(WIZZA_ROOT / "cache/launcher/selection.json", {"model": str(path)})
 
 
-def _restore(models: list[DiscoveredModel]) -> tuple[DiscoveredModel | None, str, str]:
+def _restore(models: list[DiscoveredModel]) -> tuple[DiscoveredModel | None, str]:
     state = WIZZA_ROOT / "cache/launcher/selection.json"
     if not state.exists():
-        return next(iter(models), None), "focus", ""
+        return next(iter(models), None), ""
     try:
         data = json.loads(state.read_text(encoding="utf-8"))
         path = (WIZZA_ROOT / data["model"]).resolve()
         model = next((m for m in models if m.primary_gguf == path), None) or _file_model(path)
-        mode = data.get("mode", "focus")
-        return model, mode if mode in MODES and _has_modes(model) else "focus", ""
+        return model, ""
     except (ValueError, KeyError, TypeError, OSError, RuntimeError):
-        return None, "focus", "Saved model unavailable. Select a model to continue."
+        return None, "Saved model unavailable. Select a model to continue."
 
 
 def _choose_model(ui: Console, current: DiscoveredModel | None, status: str):
@@ -486,25 +488,16 @@ def _choose_model(ui: Console, current: DiscoveredModel | None, status: str):
             hint = str(exc)
 
 
-def _choose_mode(ui, model, current, status, advanced=False):
-    rows = [("1", "Focus", "Recommended"), ("2", "Lossless", "Precision")]
-    if advanced:
-        rows.extend([("3", "Turbo", "Experimental"), ("4", "Hyper", "Legacy")])
-    index = MODES.index(current)
-    key = ui.choose("Inference mode", status, [("Model", _label(model))], rows,
-                    selected=index if index < len(rows) else 0)
-    return MODES[int(key) - 1] if key != "0" else None
+def _preset_path(model):
+    from wizza_autotune import _has_native_qwen4
+    # Native targets carry their own GGUF identity, independent of old preset files.
+    if model.arch == "muse-glimmer" or (model.arch == "qwen4exp" and model.block_count in (40, 48) and _has_native_qwen4(WIZZA_ROOT)):
+        return None
+    return model.config_file
 
 
-def _preset_path(model, mode):
-    path = model.config_file
-    if path and path.name == "wizza-qwen4-focus.json":
-        return path.with_name(f"wizza-qwen4-{mode}.json")
-    return path
-
-
-def _identity(model, mode):
-    path = _preset_path(model, mode)
+def _identity(model):
+    path = _preset_path(model)
     if path:
         try:
             return json.loads(path.read_text(encoding="utf-8-sig"))["model_name"]
@@ -513,10 +506,10 @@ def _identity(model, mode):
     return "wizza/" + model.key
 
 
-def _prepare(model, mode):
+def _prepare(model):
     """Save a fresh, untuned recipe for a custom file. Hardware is probed at launch."""
     check_model_files(model.primary_gguf)
-    path = _preset_path(model, mode)
+    path = _preset_path(model)
     if path and _qwen(model):
         from wizza_qwen4 import compatible_vocab, shared_assets
         assets = shared_assets(WIZZA_ROOT, bootstrap=True)
@@ -538,20 +531,20 @@ def _prepare(model, mode):
             raise ValueError("Preset points to a different GGUF. Rescan your library.")
     else:
         print("  Preparing " + _label(model) + "…", flush=True)
-        cfg, _, _ = build_auto_config(model.primary_gguf, WIZZA_ROOT, mode=mode)
-        suffix = "flashnext" if model.arch == "qwen4exp" and model.block_count == 48 else mode
+        cfg, _, _ = build_auto_config(model.primary_gguf, WIZZA_ROOT)
+        suffix = "flashnext" if model.arch == "qwen4exp" and model.block_count == 48 else "auto"
         path = WIZZA_ROOT / "cache/launcher" / f"{model.key}-{suffix}.json"
         _write_json(path, cfg)
-    if os.name == "nt" and not (WIZZA_ROOT / cfg["exe"]).is_file():
-        raise ValueError(f"Missing {cfg['exe']}. Extract the Windows runtime into bin/.")
+    binary = nemo.NATIVE if model.arch == "nemochonk" else cfg["exe"]
+    if model.arch == "muse-glimmer" and not (WIZZA_ROOT / binary).is_file():
+        raise ValueError(f"Missing {binary}. Build native-v2/muse/build.py or restore the Muse Native v2 library.")
+    if os.name == "nt" and not (WIZZA_ROOT / binary).is_file():
+        raise ValueError(f"Missing {binary}. Extract the Windows runtime into bin/.")
     return path
 
 
-def _same(data, model, mode):
-    if not model or data.get("model") != _identity(model, mode):
-        return False
-    preset = (data.get("autotune") or {}).get("preset")
-    return not _has_modes(model) or not preset or preset == mode
+def _same(data, model):
+    return bool(model and data.get("model") and data["model"] == _identity(model))
 
 
 def _show_performance(ui):
@@ -585,11 +578,9 @@ def _confirm(prompt):
     return input(f"  {prompt} [y/N] ").strip().lower() in ("y", "yes")
 
 
-def _advanced(ui, model, mode, status):
+def _advanced(ui, model, status):
     rows = []
-    if model and _has_modes(model):
-        rows.append(("m", "Inference mode", mode.title()))
-    if model and model.arch == "qwen4exp" and (model.block_count == 48 or (_has_modes(model) and mode == "focus")):
+    if model and model.arch == "qwen4exp" and model.block_count in (40, 48):
         rows.append(("c", "Calibrate model", "Optional speed test"))
     rows.append(("d", "Run diagnostics", "Hardware and presets"))
     if status == "online":
@@ -597,8 +588,6 @@ def _advanced(ui, model, mode, status):
     if status in ("online", "loading"):
         rows.append(("s", "Stop engine", "Release GPU memory"))
     pick = ui.choose("Advanced", status, [("Model", _label(model) if model else "None")], rows)
-    if pick == "m":
-        return _choose_mode(ui, model, mode, status, advanced=True)
     if pick == "d":
         _print_all_presets_check(ui.color)
         _pause()
@@ -606,7 +595,7 @@ def _advanced(ui, model, mode, status):
         if telemetry()["status"] != "offline":
             print("  Stop the running engine before calibration.")
         elif _confirm("Load this model several times to measure settings?"):
-            path = _prepare(model, mode)
+            path = _prepare(model)
             subprocess.call([sys.executable, str(SERVER_DIR / "wizza_calibration.py"), "--config", str(path)],
                             cwd=WIZZA_ROOT)
         _pause()
@@ -653,28 +642,25 @@ def _interactive(color: bool, ansi_ok: bool = False) -> int:
     ui = Console(color)
     ui.vt = ui.tty and (ansi_ok or ui.color)
     _set_title("Wizza Engine  ·  Launcher")
-    model, mode, hint = _restore(_library())
+    model, hint = _restore(_library())
     hw = probe_hardware(WIZZA_ROOT)
     monitor = WizzaWinSys() if sys.platform == "win32" else None
     while True:
         data = telemetry()
         status = data["status"]
         running = status in ("online", "loading")
-        same = running and _same(data, model, mode)
+        same = running and _same(data, model)
         if same:
             action = "Open Studio" if status == "online" else "Refresh status"
         elif not model:
             action = "Select model"
         elif running:
-            action = "Switch model" if data.get("model") != _identity(model, mode) else "Apply mode"
+            action = "Switch model"
         else:
             action = "Start engine" if status == "offline" else "Refresh status"
         fields = [("Model", _label(model) if model else "No model selected")]
         if model:
-            tuning = "AutoTune"
-            if _qwen(model):
-                tuning += "  ·  " + (mode.title() if _has_modes(model) else "Universal GGUF")
-            fields.append(("Tuning", tuning))
+            fields.append(("Tuning", "AutoTune"))
         gpu = hw.primary_gpu
         if gpu:
             fields.append(("GPU", f"{gpu.name.replace('NVIDIA GeForce ', '')}  ·  {gpu.vram_total_gib:.0f} GiB"))
@@ -688,27 +674,12 @@ def _interactive(color: bool, ansi_ok: bool = False) -> int:
         if model:
             rows.append(("2", "Select model", ""))
         rows.extend([("3", "Performance", "Live monitor" if running else ""), ("4", "Advanced", "")])
-        if model and _has_modes(model):
-            rows.append(("m", "Change mode", ""))
-        can_draft = (
-            status == "offline" and model and model.arch == "nemochonk"
-            and gpu and len(hw.gpus) == 1
-            and ((gpu.cc == 89 and (WIZZA_ROOT / "bin/nemo-dflash2-sm89/wizza-gguf.exe").is_file())
-                 or (gpu.cc in nemo.CUDA_SM and (WIZZA_ROOT / nemo.CUDA_EXE).is_file()))
-            and any(path.is_file() for path in nemo.candidates(WIZZA_ROOT, model.primary_gguf))
-        )
-        can_pack = can_draft and any((WIZZA_ROOT / p).is_file() and nemo.index_path(WIZZA_ROOT / p).is_file()
-                                      for p in (nemo.COMPACT, nemo.BUILTIN))
-        can_cuda = (status == "offline" and model and model.arch == "nemochonk" and gpu
-                    and len(hw.gpus) == 1 and gpu.cc in nemo.CUDA_SM and (WIZZA_ROOT / nemo.CUDA_EXE).is_file())
         can_native = (status == "offline" and model and model.arch == "nemochonk" and gpu
                       and len(hw.gpus) == 1 and gpu.cc >= 75 and _has_native_nemo(WIZZA_ROOT))
+        can_pack = can_native and any((WIZZA_ROOT / p).is_file() and nemo.index_path(WIZZA_ROOT / p).is_file()
+                                      for p in (nemo.COMPACT, nemo.BUILTIN))
         if can_native:
-            rows.insert(1, ("v", "Start Nemo Native HyperCore v2", "AutoTune"))
-        elif can_cuda:
-            rows.insert(1, ("v", "Start Nemo CUDA v2", "DFlash2 Pack" if can_pack else "N-Gram"))
-        if can_draft:
-            rows.insert(1, ("d", "Start with DFlash2", "Experimental"))
+            rows.insert(1, ("v", "Start Wizza Nano", "AutoTune"))
         if can_pack:
             rows.insert(2, ("p", "Start with DFlash2 Pack", "Mixed IQ2_S"))
         if not same and status == "online":
@@ -724,30 +695,23 @@ def _interactive(color: bool, ansi_ok: bool = False) -> int:
                 new = _choose_model(ui, model, status)
                 if not new:
                     continue
-                selected = _choose_mode(ui, new, mode if new == model else "focus", status) if _has_modes(new) else "focus"
-                if not selected:
-                    continue
-                _save_choice(new, selected)
-                model, mode = new, selected
+                _save_choice(new)
+                model = new
             elif choice == "3":
                 if running:
                     from wizza_monitor import monitor
                     monitor(ui)
                 else:
                     _show_performance(ui)
-            elif choice in ("m", "4"):
-                selected = (_choose_mode(ui, model, mode, status) if choice == "m"
-                            else _advanced(ui, model, mode, status))
-                if selected:
-                    _save_choice(model, selected)
-                    mode = selected
+            elif choice == "4":
+                _advanced(ui, model, status)
             elif choice == "w" or (same and choice == "1" and status == "online"):
                 webbrowser.open(STUDIO)
-            elif (choice == "1" or (choice == "d" and can_draft) or (choice == "p" and can_pack)
-                  or (choice == "v" and (can_cuda or can_native))) and not same and status != "busy":
+            elif (choice == "1" or (choice == "p" and can_pack)
+                  or (choice == "v" and can_native)) and not same and status != "busy":
                 if running and not _confirm("Switch engines? This will end the current session."):
                     continue
-                cfg_path = _prepare(model, mode)
+                cfg_path = _prepare(model)
                 live = telemetry()
                 if (live["status"] != status or live.get("model") != data.get("model")):
                     hint = "Engine state changed. Check the selection and retry."
@@ -758,15 +722,12 @@ def _interactive(color: bool, ansi_ok: bool = False) -> int:
                     hint = "Port 8090 is busy. Try again when the engine stops."
                     continue
                 ui.clear()
-                extra = {"WIZZA_NEMO_DFLASH2": "1"} if choice == "d" else None
+                extra = None
                 if choice == "p":
-                    extra = {"WIZZA_NEMO_DFLASH2": "1", "WIZZA_NEMO_DRAFT": "pack"}
+                    extra = {"WIZZA_NEMO_ENGINE":"native", "WIZZA_NEMO_DFLASH2": "1", "WIZZA_NEMO_DRAFT": "pack"}
                 if choice == "v" and can_native:
                     extra = {"WIZZA_NEMO_ENGINE": "native"}
-                elif choice == "v":
-                    extra = {"WIZZA_NEMO_ENGINE": "cuda", "WIZZA_NEMO_DFLASH2": "0"}
-                    if can_pack:
-                        extra.update(WIZZA_NEMO_DFLASH2="1", WIZZA_NEMO_DRAFT="pack")
+
                 rc = _run_config(cfg_path, _label(model), color, extra_env=extra)
                 if rc:
                     _pause()
@@ -798,47 +759,18 @@ def _main(argv: list[str] | None = None) -> int:
     if args:
         cmd = args[0].strip().lower()
         rest = args[1:]
-        if cmd in ("focus", "qwen4"):
-            return _launch_mode("focus", color, extra_args=rest)
-        if cmd in ("turbo", "hyper", "lossless"):
-            return _launch_mode(cmd, color, extra_args=rest)
+        if cmd in ("qwen4", "focus", "hyper", "turbo", "lossless"):
+            # Old shortcuts still launch Qwen4 with automatic tuning.
+            return _launch_mode("qwen4", color, extra_args=rest)
         if cmd in ("flashnext", "flash-next", "qwen38", "sc117"):
             return _launch_mode("flashnext", color, extra_args=rest)
-        if cmd in ("mistral5", "mistral", "nemo"):
-            backend = rest[0].lower() if rest else ""
-            if backend == "hypercore":
-                backend = "native"
-            cuda = backend in ("cuda", "native")
-            if cuda:
-                rest = rest[1:]
-            df = bool(rest and rest[0].lower() in ("dflash2", "df2"))
-            if cuda or df:
-                if df:
-                    rest = rest[1:]
-                hybrid = bool(df and rest and rest[0].lower() == "hybrid")
-                flags = rest[1:] if hybrid else rest[:]
-                df = df or "--draft" in flags or bool(flags and flags[0].lower() == "pack")
-                env = {"WIZZA_NEMO_DFLASH2": "hybrid" if hybrid else ("1" if df else "0")}
-                if backend == "native" and not df:
-                    env.pop("WIZZA_NEMO_DFLASH2")
-                if cuda:
-                    env["WIZZA_NEMO_ENGINE"] = backend
-                if flags and flags[0].lower() == "pack":
-                    env["WIZZA_NEMO_DRAFT"] = "pack"
-                    flags = flags[1:]
-                for option, key in (("--target", "WIZZA_NEMO_TARGET"), ("--draft", "WIZZA_NEMO_DRAFT")):
-                    if option not in flags:
-                        continue
-                    i = flags.index(option)
-                    if key in env or flags.count(option) != 1 or len(flags) <= i+1 or flags[i+1].startswith("--"):
-                        raise ValueError(f"Specify one GGUF path for {option}")
-                    path = (WIZZA_ROOT / flags[i+1]).resolve()
-                    if path.suffix.lower() != ".gguf" or not path.is_file():
-                        raise ValueError(f"Missing {option} GGUF at {path}")
-                    env[key] = str(path)
-                    del flags[i:i+2]
+        if cmd in NEMO_NAMES:
+            try:
+                flags, env = nemo_cli(WIZZA_ROOT, rest)
                 return _launch_mode("mistral5", color, extra_args=flags, extra_env=env)
-            return _launch_mode("mistral5", color, extra_args=rest)
+            except (OSError, ValueError) as exc:
+                print(f"[wizza] ERROR: {exc}")
+                return 1
         if cmd in ("muse", "glimmer", "muse-glimmer", "muse15"):
             sizes = {"32k": 32768, "32768": 32768, "64k": 65536, "65536": 65536, "256k": 262144, "262144": 262144}
             context = sizes.get(rest[0].lower()) if rest else None
@@ -880,8 +812,7 @@ def _main(argv: list[str] | None = None) -> int:
                 rest = rest[1:]
             return _launch_mode("muse", color, extra_args=rest, extra_env=muse_env)
         if cmd in ("run", "load", "auto") and len(args) >= 2:
-            sub_mode = args[2].strip().lower() if len(args) >= 3 and args[2].strip().lower() in ("focus", "hyper", "turbo", "lossless") else "focus"
-            return _launch_auto(args[1], color, mode=sub_mode)
+            return _launch_auto(args[1], color)
         if cmd in ("pack", "autopack") and len(args) >= 2:
             tools_dir = WIZZA_ROOT / "tools"
             if str(tools_dir) not in sys.path:
@@ -943,7 +874,7 @@ def _main(argv: list[str] | None = None) -> int:
             webbrowser.open("http://127.0.0.1:8090/")
             return 0
         if cmd in ("-h", "--help", "help"):
-            print("Usage: WIZZA.cmd [focus|turbo|hyper|lossless|flashnext|nemo [native|cuda|hypercore] [dflash2 [hybrid] [pack | --draft GGUF] [--target GGUF]]|mistral5|muse [32k|64k|256k [fast]] [adaptive|dense|fixed|stock|check]|models|run <path-or-name> [focus|lossless|turbo|hyper]|pack <gguf>|check|calibrate [--adaptive]|status|monitor [--once]|studio|stop]")
+            print("Usage: WIZZA.cmd [qwen4|flashnext|nemo [native] [dflash2 [pack | --draft GGUF]] [--target GGUF] [--context-cap N] [--no-draft]|mistral5|muse [32k|64k|256k [fast]] [adaptive|dense|fixed|stock|check]|models|run <path-or-name>|pack <gguf>|check|calibrate [--adaptive]|status|monitor [--once]|studio|stop]")
             return 0
         # Direct drop-in: `WIZZA.cmd path\to\model.gguf`
         if Path(args[0]).exists():

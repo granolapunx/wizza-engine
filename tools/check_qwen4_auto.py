@@ -160,7 +160,7 @@ class AutoTest(unittest.TestCase):
 
     def test_mixed_abi(self):
         import re
-        src = Path(__file__).resolve().parents[1]/'native-v2/engine/include/wizza/mixed_gu.hpp'
+        src = Path(__file__).resolve().parents[1]/'native-v2/runtime/include/wizza/mixed_gu.hpp'
         abi = {(int(g),int(u)): int(i) for i,g,u in re.findall(r'X[(](\d+),(\d+),(\d+)[)]',src.read_text())}
         self.assertEqual(abi, q.pack.MIXED_GU)
         self.assertEqual(len(set(abi.values())), 14)

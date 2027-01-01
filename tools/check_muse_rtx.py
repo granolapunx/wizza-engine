@@ -126,7 +126,7 @@ def calibration():
     raise AssertionError("accepted a digest mismatch")
 
 if __name__=="__main__":
-    with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, WIZZA_AUTOTUNE="1"):
+    with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, WIZZA_AUTOTUNE="1", WIZZA_LEGACY_LLAMACPP="1", WIZZA_MUSE_ENGINE="stock"):
         os.environ.pop("CUDA_VISIBLE_DEVICES",None)
         root = Path(tmp).resolve()
         (root/"manifest.json").write_text("{}")

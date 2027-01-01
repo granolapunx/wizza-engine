@@ -1,0 +1,52 @@
+{
+  "version": 5,
+  "cmakeMinimumRequired": { "major": 3, "minor": 24, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "wizza-universal-11sm",
+      "displayName": "Wizza Native v5 Universal 11-SM (RTX 20/30/40/50 + A100/H100/B200/GB10)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/../build/cmake-11sm",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "WIZZA_SM_LIST": "75;80;86;87;89;90;100;101;103;120;121",
+        "WIZZA_FAST_MATH": "OFF"
+      }
+    },
+    {
+      "name": "wizza-universal-11sm-fastmath",
+      "displayName": "Wizza Native v5 Universal 11-SM + Fast Math",
+      "inherits": "wizza-universal-11sm",
+      "binaryDir": "${sourceDir}/../build/cmake-11sm-fm",
+      "cacheVariables": {
+        "WIZZA_FAST_MATH": "ON"
+      }
+    },
+    {
+      "name": "wizza-sm89-dev",
+      "displayName": "Wizza Native v5 Fast Dev Build (SM 89 Ada)",
+      "inherits": "wizza-universal-11sm",
+      "binaryDir": "${sourceDir}/../build/cmake-sm89",
+      "cacheVariables": {
+        "CMAKE_CUDA_ARCHITECTURES": "89-real"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "wizza-universal-11sm",
+      "configurePreset": "wizza-universal-11sm",
+      "targets": ["wizza_runtime", "wizza_runtime_host", "wizza_qwen4", "wizza_qwen4_pipeline"]
+    },
+    {
+      "name": "wizza-universal-11sm-fastmath",
+      "configurePreset": "wizza-universal-11sm-fastmath",
+      "targets": ["wizza_runtime", "wizza_runtime_host", "wizza_qwen4", "wizza_qwen4_pipeline"]
+    },
+    {
+      "name": "wizza-sm89-dev",
+      "configurePreset": "wizza-sm89-dev",
+      "targets": ["wizza_runtime", "wizza_runtime_host", "wizza_qwen4", "wave_a_test"]
+    }
+  ]
+}

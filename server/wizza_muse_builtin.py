@@ -5,12 +5,13 @@ import functools
 import hashlib
 import os
 from pathlib import Path
+import wizza_library as _library
 import struct
 import subprocess
 import sys
 import tempfile
 
-BUNDLE = Path("bin/muse-dflash2-v1.gguf")
+BUNDLE = _library.draft_file("muse-dflash2-v1.gguf")
 SIZE = 1090794496
 DIGEST = "87ec7c53512ceb65f9740f3563ce37ac5f9b3b55edbc17a2c7608e5cb2e11973"
 SOURCE = "ade49be1cfe1eb9c697431ebd0c86533529207ce19bebc8b98d1ecabe755611a"
@@ -126,3 +127,4 @@ def build(root, source):
 
 if __name__ == "__main__":
     build(Path.cwd().resolve(), Path(sys.argv[1]))
+

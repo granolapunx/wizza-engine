@@ -1,15 +1,19 @@
 // Captured layer-major CUDA work for independent projections across token rows.
 // Draft KV is a ring, so write only the accepted prefix, never the rejected suffix.
 void batch(const int *input, int n, bool verify, int *best, float *logits) {
-    if (pending || n <= 1 || n > width_max || (!verify && n != width_max) || n > ctx - pos ||
-        (pos < 2048 && pos + n > 2048) || (verify && (!draft || n > B || !best)))
+    bool is_prefill_n = (!verify && (n == width_max || (n <= prefill_max && (n == 4 || n == 8 || n == 16 || n == 32))));
+    if (pending || n <= 1 || (!verify && !is_prefill_n) || (verify && (!draft || n > verify_max || !best)) ||
+        n > ctx - pos || (pos < 2048 && pos + n > 2048))
         throw runtime_error("invalid batch or uncommitted verification");
-    int positions[8];
+    int positions[32];
     for (int t = 0; t < n; ++t) {
         if (input[t] < 0 || input[t] >= V) throw runtime_error("invalid token");
         positions[t] = pos + t;
     }
-    auto &g = batches[pos >= 2048][verify ? n-1 : 0];
+    auto &g = verify ? batches[pos >= 2048][n - 1]
+                     : ((n == 4 || n == 8 || n == 16 || n == 32)
+                            ? prefill_graphs[pos >= 2048][n == 4 ? 0 : (n == 8 ? 1 : (n == 16 ? 2 : 3))]
+                            : batches[pos >= 2048][0]);
     if (!g) {
         lanes = n;
         CU(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal));
@@ -65,3 +69,4 @@ void commit(int n) {
     pos += n;
     pending = 0;
 }
+

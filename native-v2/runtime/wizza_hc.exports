@@ -1,0 +1,4 @@
+{
+  global: wizza_hc_*;
+  local: *;
+};

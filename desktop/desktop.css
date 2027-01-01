@@ -19,9 +19,7 @@
 #listLocal button:hover{background:var(--hover)}
 #listLocal button span{grid-column:1/-1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #listLocal button span,#listLocal button small{color:var(--sub);font:11px/1.5 var(--mono)}
-#modeLine{border-top:1px solid var(--line)}
-#modeLine[hidden],#desktopNotice[hidden],#cancelQueue[hidden]{display:none}
-#localMode{border-radius:7px;border:1px solid var(--edge);padding:5px 10px;background:var(--side);min-width:120px}
+#desktopNotice[hidden],#cancelQueue[hidden]{display:none}
 #rescan,#cancelQueue{color:var(--accent);font-weight:550;font-size:12px;padding:4px 8px}
 #desktopNotice{max-width:100%;padding:8px;text-align:center;font-size:12px;color:var(--sub);overflow-wrap:anywhere}
 @media(max-width:1100px){#btnToggleTelemetry span,#modelStateButton .state-label{display:none}#localLibrary{padding:0 6px}}

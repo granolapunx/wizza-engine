@@ -231,7 +231,7 @@ class Mixed(unittest.TestCase):
 
     def test_corrupt_bundle(self):
         import wizza_muse_builtin as builtin
-        with tempfile.TemporaryDirectory() as folder:
+        with tempfile.TemporaryDirectory() as folder, patch.object(builtin, "BUNDLE", Path("bin") / "muse-dflash2-v1.gguf"):
             root=Path(folder)
             path=root/builtin.BUNDLE
             path.parent.mkdir()

@@ -21,3 +21,4 @@ For contiguous FP32 results, the 10 selected experts are reduced in router order
 Run python native-nemo/build_cuda.py WORK --archive PINNED_SOURCE.tar.gz --hypercore --arches rtx in a CUDA build shell with CMake and Ninja. Choose a fresh WORK directory. Copy the resulting nemo-hypercore-v2 folder into bin. The source archive and patches are checked by the existing builder. Keep the same variant when resuming a build.
 
 Build native-v2/check_nemo.cpp as C++17 against the staged ggml headers, ggml-base and ggml-cuda. Load the candidate libraries first. The test exercises both operators on CUDA at each width from 1 through 8 against ordered FP32 arithmetic. Use wizza-nc-pairs with and without --experts for the separate 30 by 30 projection tests. Those tests cover storage combinations and cannot establish full-model compatibility, quality or speed across devices.
+

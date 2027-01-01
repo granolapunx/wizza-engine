@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import wizza_library as _library
 import re
 import struct
 import tempfile
@@ -111,7 +112,7 @@ def compatible(base, trial):
 def candidates(root, primary, base, family, room, emit):
     folders = {primary.parent, primary.parent/"draft", primary.parent/"dflash2",
                root/"cache/dflash2", root/"models/_shared"/family/"dflash2", base.parent}
-    if primary.parent.parent != root/"models" and (root/"models") in primary.parents:
+    if primary.parent.parent != _library.library(root) and (_library.library(root)) in primary.parents:
         folders.add(primary.parent.parent/"dflash2")
     paths = {p.resolve() for folder in folders for p in folder.glob("*.pack")
              if p.is_file() and p.resolve() != base}

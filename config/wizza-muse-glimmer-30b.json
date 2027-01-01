@@ -1,7 +1,7 @@
 {
   "model_selector": "muse-glimmer",
   "muse_context": 65536,
-  "engine_kind": "llamacpp",
+  "engine_kind": "muse_native",
   "auto_tune": true,
   "dense_autopack": true
 }

@@ -1,35 +1,32 @@
 {
-  "engine_brand": "WIZZA ENGINE v2.5.19 | MISTRAL 5 NANO (95B-A7B IQ2_XXS · IN-GRAPH MoE CACHE)",
+  "engine_brand": "WIZZA ENGINE v2.5.20 | NEMOCHONK NANO 95B A7B UD-Q3_K_XL",
   "engine_kind": "llamacpp",
   "family": "nemochonk",
-  "drafter_label": "In-Graph GPU MoE Cache + Pinned DMA + N-Gram",
+  "drafter_label": "Auto · Direct vs DFlash2",
   "exe": "bin/wizza-gguf.exe",
   "auto_tune": true,
   "lib_dirs": [
     "bin"
   ],
   "cwd": ".",
-  "model_name": "wizza/mistral5-nano-95b-a7b-uncensored",
+  "model_name": "wizza/nemochonk-nano-95b-a7b-preview-ud-q3-k-xl",
   "aliases": [
-    "AtomicChat/NemoChonk-Nano-95B-A7B-Uncensored-GGUF",
-    "AtomicChat/NemoChonk-Nano-95B-A7B-Preview-Uncensored-GGUF",
-    "mistral5-nano-iq2-xxs",
+    "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF",
+    "mistral5-nano-ud-q3-k-xl",
     "mistral5-nano",
     "mistral-5-nano",
     "nemochonk-nano",
     "nemochonk-nano-95b-a7b",
-    "wizza-mistral5",
-    "gpt-4o",
-    "claude-3-7-sonnet-latest"
+    "wizza-mistral5"
   ],
   "host": "127.0.0.1",
   "port": 8090,
   "gpu": 0,
   "backend": "cuda",
-  "arch": "nemochonk_iq2_xxs_moe",
+  "arch": "nemochonk",
   "max_context": 131072,
   "engine_ready_s": 300,
-  "log": "logs/wizza-mistral5.log",
+  "log": "logs/wizza-nemochonk-ud-q3-k-xl.log",
   "cors_origins": [
     "*"
   ],
@@ -37,7 +34,7 @@
   "env": {},
   "args": [
     "-m",
-    "models/mistral5-nano-iq2-xxs/NemoChonk-Nano-95B-A7B-Preview-Uncensored-IQ2_XXS.gguf",
+    "models/mistral5-nano-ud-q3-k-xl/NemoChonk-Nano-95B-A7B-Preview-UD-Q3_K_XL.gguf",
     "-ngl",
     "99",
     "--moe-cache-fit",
@@ -83,5 +80,6 @@
     "--reasoning-format",
     "deepseek",
     "--no-ui"
-  ]
+  ],
+  "nemo_autopack": true
 }

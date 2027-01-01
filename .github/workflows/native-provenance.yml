@@ -1,11 +1,6 @@
 name: Native build and provenance
 on:
   workflow_dispatch:
-    inputs:
-      vision_only:
-        type: boolean
-        default: false
-        description: Build and attest just the CPU vision binary
   push:
     tags: ['v*']
 
@@ -18,9 +13,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.vision_only && '[{"os":"ubuntu-24.04","target":"vision"}]' || '[{"os":"ubuntu-24.04","target":"vision"},{"os":"ubuntu-24.04","target":"q4_lite"},{"os":"ubuntu-24.04","target":"flash_next"},{"os":"windows-2022","target":"q4_lite"},{"os":"windows-2022","target":"flash_next"}]') }}
+        os: [ubuntu-24.04, windows-2022]
+        target: [host, q4_lite, flash_next]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 150
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -31,7 +27,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y ninja-build
       - name: Linux CUDA 12.9
-        if: runner.os == 'Linux' && matrix.target != 'vision'
+        if: runner.os == 'Linux'
         run: |
           curl -fsSLO https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-keyring_1.1-1_all.deb
           sudo dpkg -i cuda-keyring_1.1-1_all.deb
@@ -66,45 +62,45 @@ jobs:
           "CUDA_PATH=$root" >> $env:GITHUB_ENV
           "CUDAToolkit_ROOT=$root" >> $env:GITHUB_ENV
           "$root\bin" >> $env:GITHUB_PATH
-      - name: Build CPU vision encoder from pinned source
-        if: matrix.target == 'vision'
-        run: |
-          bash native-v2/build-linux-vision.sh
-          mkdir out
-          cp bin/strata-vision out/
-      - name: Compile native CUDA worker and regression binary
-        if: matrix.target != 'vision'
+      - name: Build Wizza Native for RTX
         shell: bash
         env:
           GEOMETRY: ${{ matrix.target }}
         run: |
           set -euo pipefail
           nvcc --version
-          # Keep Flash Next's CUDA 12.9 target coverage across desktop and server GPUs.
-          archs='75-real;80-real;86-real;89-real;90-real;100-real;120-real;120-virtual'
-          if [[ "$GEOMETRY" == flash_next ]]; then archs=flash-auto; fi
-          cmake -S native-v2/engine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DWIZZA_GEOMETRY="$GEOMETRY" \
-            "-DCMAKE_CUDA_ARCHITECTURES=$archs" \
-            '-DCMAKE_CUDA_FLAGS=--threads 2'
-          cmake --build build --target wizza check_remote_routing -j 3
-          mkdir out
-          suffix=''
-          if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
-          worker=wizza-engine
-          if [[ "$GEOMETRY" == flash_next ]]; then worker=wizza-flashnext; fi
-          cp "build/wizza-engine$suffix" "out/$worker$suffix"
+          ninja --version
+          args=(-G Ninja -DCMAKE_BUILD_TYPE=Release '-DCMAKE_CUDA_ARCHITECTURES=75-real;86-real;89-real;120-real;120-virtual')
+          out="$PWD/out"
+          ext=so
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            out="$(pwd -W)/out"
+            ext=dll
+          fi
+          if [[ "$GEOMETRY" == host ]]; then
+            cmake -S native-v2 -B build "${args[@]}" "-DWIZZA_OUT_ROOT=$out"
+            cmake --build build --parallel 2
+          else
+            cmake -S native-v2/runtime -B build "${args[@]}" "-DWIZZA_GEOMETRY=$GEOMETRY" -DWIZZA_WINDOW_MAX_T=16 -DWIZZA_BUILD_SHARED_CORE=ON
+            cmake --build build --parallel 2 --target wizza_hc
+            mkdir -p out/qwen4-native-v2
+            cp "build/qwen4_hc_${GEOMETRY/_/}.$ext" out/qwen4-native-v2/
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: native-${{ matrix.os }}-${{ matrix.target }}
-          path: out/*
+          path: |
+            out/**/*.so
+            out/**/*.dll
+            out/**/wizza-runtime
+            out/**/wizza-runtime.exe
           if-no-files-found: error
           retention-days: 14
 
   provenance:
     name: Attest native binaries
     needs: build
-    if: always() && !cancelled() && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -116,18 +112,22 @@ jobs:
         with:
           pattern: native-*
           path: artifacts
-      - name: Require the requested worker files
+      - name: Require eight native files per platform
         run: |
-          set -eu
-          test -s artifacts/native-ubuntu-24.04-vision/strata-vision
-          if [[ "${{ inputs.vision_only }}" == true ]]; then exit 0; fi
+          set -euo pipefail
           for spec in ubuntu-24.04 windows-2022; do
-            ext=''
-            if [ "$spec" = windows-2022 ]; then ext=.exe; fi
-            test -s "artifacts/native-$spec-q4_lite/wizza-engine$ext"
-            test -s "artifacts/native-$spec-flash_next/wizza-flashnext$ext"
+            ext=so
+            exe=''
+            if [[ "$spec" == windows-2022 ]]; then ext=dll; exe=.exe; fi
+            base="artifacts/native-$spec"
+            test -s "$base-host/wizza-runtime-v2/wizza-runtime$exe"
+            for lib in wizza-runtime-v2/wizza_runtime qwen4-native-v2/qwen4 qwen4-native-v2/qwen4-pipeline muse-native-v2/muse nemo-native-v2/nemo; do
+              test -s "$base-host/$lib.$ext"
+            done
+            test -s "$base-q4_lite/qwen4-native-v2/qwen4_hc_q4lite.$ext"
+            test -s "$base-flash_next/qwen4-native-v2/qwen4_hc_flashnext.$ext"
           done
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
-          subject-path: artifacts/native-*/*
+          subject-path: artifacts/native-*/*/*
           create-storage-record: false

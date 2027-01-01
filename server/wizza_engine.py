@@ -1,5 +1,5 @@
 """
-WIZZA ENGINE v2.5.19 | NATIVE PROCESS BRIDGE, NVML TELEMETRY & LOG PARSER
+WIZZA ENGINE v2.5.20 | NATIVE PROCESS BRIDGE, NVML TELEMETRY & LOG PARSER
 ======================================================================
 100% pure Wizza implementation using Python stdlib + ctypes (nvml.dll / kernel32.dll).
 Zero dependency on external control packages.
@@ -363,7 +363,7 @@ class WizzaLogParser:
             self._prefill_samples.clear()
             self.state = self._fresh_state()
             s = self.state
-            self._recent_logs.append("Wizza HyperCore v2.3 native engine booted")
+            self._recent_logs.append("Wizza HyperCore native engine booted")
             return
 
         if any(k in stripped for k in ("wizza ", "wizza:", "wizza-", "decode expert cache", "expert cache ", "elastic K/V", "DFlash2", "large pages")):
@@ -782,7 +782,8 @@ class WizzaEngineBridge:
         self._log_fh.write(f"[wizza] {time.strftime('%Y-%m-%d %H:%M:%S')} engine started: {' '.join(cmd)}\n")
         self._log_fh.flush()
 
-        print(f"[wizza-hypercore] Launching native HyperCore v2.3 ({len(self.args)} precision args)", flush=True)
+        version = "v3" if self.env_cfg.get("WIZZA_V3_UNION") == "1" else "v2.3"
+        print(f"[wizza-hypercore] Launching native HyperCore {version} ({len(self.args)} precision args)", flush=True)
         self._lines = queue.Queue()
         creation = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
         if sys.platform == "win32" and os.environ.get("WIZZA_NO_PRIO", "0") != "1":

@@ -1,10 +1,12 @@
 /* Native Electron caption overlay reserves the Windows button area. */
-/* Light surfaces mirror the dark values. Brand colors stay shared. */
+
 :root{
-  --caption:env(titlebar-area-height,32px);--gutter:9px;
+  --caption:env(titlebar-area-height,44px);--toolbar:50px;--gutter:8px;
   --paper:var(--surface);--side:var(--shell);
-  --shell:#efefef;--surface:#f3f3f2;--rim:#d3d3d1;--panel:#e8e8e6;
-  --hover:#dededd;--line:#d7d7d6;--edge:#cbcbca;--quiet:#6c6c6b;--sub:#4c4c4b
+  --shell:#f6f6f6;--surface:#fff;--rim:#dedede;--panel:#fafafa;
+  --hover:#e9e9e9;--line:#e1e1e1;--edge:#d0d0d0;--quiet:#696969;--sub:#494949;
+  --ink:#121212;--key:#171717;--accent:var(--key);--tone:#e7e7e7;--composer:#f0f0f0;
+  --glass:#ffffffed;--green:#676767;--dot:#bcbcbc;--plot-shade:#11111118
 }
 :root.dark{
   --paper:var(--surface);--side:var(--shell);
@@ -14,21 +16,21 @@
 body{background:var(--shell);overflow:hidden}
 #workspace #view-chat{background:var(--surface)}
 .dark #workspace .empty #pixelSky{mix-blend-mode:screen}
-#windowBar{height:var(--caption);width:env(titlebar-area-width,calc(100% - 138px));display:flex;align-items:center;color:var(--sub);background:var(--shell);padding:0 8px;gap:1px;user-select:none;-webkit-app-region:drag}
-#windowBar button{width:29px;height:25px;display:flex;align-items:center;justify-content:center;color:inherit;background:none;flex:none;border:0;padding:0;border-radius:6px;cursor:default;-webkit-app-region:no-drag}
+#windowBar{height:var(--caption);width:env(titlebar-area-width,calc(100% - 138px));display:flex;align-items:center;color:var(--sub);background:var(--shell);padding:0 12px;gap:4px;user-select:none;-webkit-app-region:drag}
+#windowBar button{width:32px;height:30px;display:flex;align-items:center;justify-content:center;color:inherit;background:none;flex:none;border:0;padding:0;border-radius:6px;cursor:default;-webkit-app-region:no-drag}
 #windowBar button:hover:enabled,#windowBar button:focus-visible,#windowBar button:has(+ :popover-open){background:var(--hover);color:var(--ink)}
 #windowBar #frameSidebar{margin-right:5px}
 #windowBar button:disabled{opacity:.29}
 #windowBar .dragSpace{flex:1;align-self:stretch}
 #workspace{height:calc(100dvh - var(--caption));padding:0 var(--gutter) var(--gutter) 0}
 #workspace.hide-left{padding-left:var(--gutter)}
-#workspace main{border:1px solid var(--rim);border-radius:21px;overflow:hidden;background:var(--surface);isolation:isolate}
-#workspace main header{height:56px;background:var(--surface);border-bottom:1px solid var(--rim);gap:8px;padding:0 18px 0 13px}
+#workspace main{border:1px solid var(--rim);border-radius:12px;overflow:hidden;background:var(--surface);isolation:isolate}
+#workspace main header{height:var(--toolbar);background:var(--surface);border-bottom:1px solid var(--rim);gap:8px;padding:0 18px 0 13px}
 #workspace main header #btnToggleSidebar,#workspace #collapse{display:none!important}
 #workspace #sidebar{background:var(--shell);border-right:0;width:254px;padding:0 12px 5px;gap:5px}
 #workspace .brand{height:68px;padding-left:5px}
 
-:root:not(.dark) ::selection{background:var(--key);color:#111607}
+:root:not(.dark) ::selection{background:var(--key);color:white}
 #workspace .brand .brand-type{width:91px}
 #workspace .brand img{width:32px}
 #workspace #btnNewChat{height:42px;justify-content:flex-start;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:11px;color:var(--ink);font-weight:550;font-size:13px;box-shadow:0 3px 14px #0001}
@@ -42,7 +44,9 @@ body{background:var(--shell);overflow:hidden}
 #workspace header #modelStateButton,#workspace header #btnToggleTelemetry,#workspace header #deskPower{height:34px;border-radius:10px}
 #workspace .dock{width:min(1000px,calc(100% - 84px))}
 #workspace #messageList{width:min(960px,calc(100% - 104px))}
-#messageList .code-block-wrap,#messageList .code-block-bar{border:0}
+#messageList .code-block-wrap,#messageList .code-block-bar{border:0;background:var(--panel)}
+#messageList .copy-code-btn:before{box-shadow:-3px -3px var(--panel),-4px -4px currentColor}
+#messageList .copy-code-btn.copied:before{box-shadow:none}
 #workspace #view-chat.empty .dock{width:min(800px,calc(100% - 76px))}
 #workspace #view-chat .composer{background:var(--composer);border:0;border-radius:20px;box-shadow:none;transition:none;padding:13px 15px 12px}
 #workspace #chatInput{font-size:15px;min-height:39px;padding:2px 3px}
@@ -57,7 +61,7 @@ body{background:var(--shell);overflow:hidden}
 #workspace header #quickToggle svg{width:18px;height:18px}
 #quickToggle:hover{background:var(--hover)}
 #workspace header #quickToggle[aria-expanded=true]{color:var(--accent);background:var(--tone)}
-#workspace main{--railWidth:clamp(282px,24vw,348px);display:grid;grid-template-columns:minmax(0,1fr) 0px;grid-template-rows:56px minmax(0,1fr);transition:grid-template-columns .18s ease-out}
+#workspace main{--railWidth:clamp(282px,24vw,348px);display:grid;grid-template-columns:minmax(0,1fr) 0px;grid-template-rows:var(--toolbar) minmax(0,1fr);transition:grid-template-columns .18s ease-out}
 #workspace main:has(#quickPanel:not([inert])){grid-template-columns:minmax(0,1fr) var(--railWidth)}
 #workspace main>header{grid-area:1/1/2/-1;min-width:0}
 #workspace main>.view-pane{grid-area:2/1;min-width:0}
@@ -74,12 +78,13 @@ body{background:var(--shell);overflow:hidden}
 #quickPanel #settings{display:flex;flex-direction:column}
 #quickPanel #settings .tabs{gap:18px}
 #quickPanel #settings .tabs button{font-size:12px;gap:5px;padding:6px 0 11px}
+#quickPanel #settings .tabs button:not(.active):hover{color:var(--sub)}
 #quickPanel #settings .tabs svg{width:14px}
 #quickPanel #settingsBody,#quickPanel #telemetryRail{padding:14px var(--pad) 20px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--edge) transparent}
 #quickPanel #settingsBody{font-size:12px;flex:1}
 #quickPanel .quickContext{padding-bottom:15px;border-bottom:1px solid var(--rim);margin-bottom:14px}
 #quickPanel #settings h3,#quickPanel #telemetryRail h3{font:580 13px/1.4 var(--sans);letter-spacing:0;color:var(--ink)}
-#quickPanel #cfgEffort{font-size:12px;background:var(--panel);border:0;min-width:124px;height:31px;padding:0 8px}
+#quickPanel #settings #cfgEffort{font-size:12px;background:var(--panel);border:1px solid transparent;min-width:124px;height:31px;padding:0 8px}
 #quickPanel #settings .motion-setting{font-size:12px;gap:8px}
 #quickPanel #settings .motion-setting small,#quickPanel #samplingInfo{font-size:11px;color:var(--sub);line-height:1.45}
 #quickPanel #settings .divided{margin-top:14px;padding-top:14px}
@@ -94,10 +99,15 @@ body{background:var(--shell);overflow:hidden}
 #quickPanel .sampling-row>div,#extraSampling label{display:flex;align-items:center;justify-content:space-between;font-size:12px;gap:4px;color:var(--sub)}
 #quickPanel #settings .stepper{margin:0;gap:0;padding:3px;border-radius:8px;min-width:0;width:57%;background:var(--panel);border:1px solid transparent}
 #quickPanel #settings .stepper input::placeholder{font:11px var(--sans);color:var(--quiet)}
-#quickPanel #settings .stepper:focus-within,#quickPanel #settings #extraSampling input:focus{border-color:var(--accent);outline:none;box-shadow:none}
-#quickPanel #settings .stepper:has(input:invalid),#quickPanel #settings #extraSampling input:invalid{border-color:var(--danger)}
+#quickPanel #settings #cfgEffort:is(:focus-visible,[aria-expanded=true]),
+#quickPanel #settings :is(#connect input,#cfgSystemPrompt):focus,
+#quickPanel #settings .stepper:focus-within,
+#quickPanel #settings #extraSampling input:focus{border-color:transparent;outline:none;box-shadow:none}
+#quickPanel #settings .stepper:has(input:user-invalid),#quickPanel #settings #extraSampling input:user-invalid{border-color:var(--danger)}
 #quickPanel #settings .stepper input,#quickPanel #settings #extraSampling input{font:12px var(--mono);width:0;min-width:0;padding:3px}
 #quickPanel #settings .stepper button{height:23px;width:22px;padding:0}
+#quickPanel #settings .stepper button:hover:not(:active){color:var(--sub);background:var(--panel)}
+#quickPanel #settings .chip:not(.active):hover{border-color:transparent;background:transparent;color:var(--sub)}
 #quickPanel #extraSampling{margin-top:9px}
 #extraSampling summary{display:flex;align-items:center;justify-content:space-between;color:var(--sub);cursor:pointer;padding:5px 0}
 #extraSampling summary:after{content:"";border:solid currentColor;border-width:0 1.5px 1.5px 0;width:6px;height:6px;transform:rotate(45deg);margin-right:7px}
@@ -107,7 +117,7 @@ body{background:var(--shell);overflow:hidden}
 #quickPanel #settings #sysPresets{width:100%;display:grid;grid-template-columns:repeat(4,1fr);gap:3px}
 #quickPanel #settings .chip{font-size:11px;padding:6px 0;justify-content:center;border:0}
 #quickPanel #settings .chip.active{background:var(--tone);color:var(--accent)}
-#quickPanel #settings :is(#connect input,#cfgSystemPrompt){width:100%;min-width:0;background:var(--panel);border:0;font-size:12px}
+#quickPanel #settings :is(#connect input,#cfgSystemPrompt){width:100%;min-width:0;background:var(--panel);border:1px solid transparent;font-size:12px}
 #quickPanel #connect .setting-head{flex-wrap:wrap;gap:6px}
 #quickPanel #connect label{display:grid;min-width:0}
 #quickPanel #telemetryRail{padding-top:6px;font-variant-numeric:tabular-nums}
@@ -141,29 +151,9 @@ body{background:var(--shell);overflow:hidden}
 
 /* Desktop model control */
 #workspace header #btnToggleTelemetry{display:flex;align-items:center;justify-content:center;border:1px solid var(--edge);background:var(--side);padding:0 11px}
-#workspace header #btnToggleTelemetry:hover{border-color:var(--quiet);background:var(--hover)}
+#workspace header #btnToggleTelemetry:hover{background:var(--hover)}
 #workspace header #btnToggleTelemetry[aria-expanded=true]{background:var(--tone);color:var(--accent);border-color:transparent}
-#workspace #sidebar .search,#library #localMode{display:none!important}
-#library #modeLine{padding:12px 8px 4px 11px}
-#modeCaption{font-size:12.5px;font-weight:530;color:var(--sub)}
-#modeTrigger,#modeValue,#modePicker button,.modeIcon{display:flex;align-items:center}
-#modeTrigger{min-width:143px;padding:0 10px 0 12px;height:36px;gap:18px;justify-content:space-between;border-radius:10px;background:var(--side);border:1px solid var(--edge);font-size:12.5px}
-#modeTrigger:hover,#modeTrigger[aria-expanded=true]{background:var(--hover);border-color:var(--quiet)}
-#modeTrigger>svg{width:14px;color:var(--quiet)}
-#modeValue{gap:9px;font-weight:560}
-#modeValue svg{color:var(--accent)}
-#modePicker{inset:auto;position:fixed;width:242px;margin:0;padding:5px;border-radius:16px;background:var(--panel);border:1px solid var(--edge);box-shadow:0 16px 48px #0005;color:var(--ink)}
-#modePicker button{width:100%;gap:11px;border-radius:11px;padding:8px;text-align:left;line-height:1.3}
-#modePicker button+button{margin-top:2px}
-#modePicker b{display:block;font-size:13px;font-weight:560}
-#modePicker small{display:block;color:var(--sub);margin-top:2px;font-size:11px}
-#modePicker .modeIcon{justify-content:center;width:33px;height:33px;border-radius:10px;background:var(--side);border:1px solid var(--line);color:var(--sub)}
-#modePicker button>svg{margin-left:auto;margin-right:4px;visibility:hidden;color:var(--accent)}
-#modePicker button[aria-checked=true]{background:var(--tone)}
-#modePicker button[aria-checked=true] .modeIcon{background:var(--key);color:#1a260b;border-color:transparent}
-#modePicker button[aria-checked=true]>svg{visibility:visible}
-#modePicker button:hover{background:var(--hover)}
-#modePicker button:focus-visible{outline:1px solid var(--accent);outline-offset:-2px}
+#workspace #sidebar .search{display:none!important}
 @media(max-width:970px){#workspace header #btnToggleTelemetry{width:34px;padding:0}#workspace header #btnToggleTelemetry span{display:none}}
 
 /* Compact message controls */
@@ -198,13 +188,18 @@ body{background:var(--shell);overflow:hidden}
 #quickPanel #lanAccess :is(label,p,.setting-head){margin:0}
 #quickPanel #lanAccess p{font-size:12px;line-height:1.45;opacity:.8}
 #quickPanel #lanAccess :is(select,button){font:inherit;font-size:12px;border:0;border-radius:8px;padding:8px;background:var(--tone);color:inherit;max-width:100%;min-width:0}
-#quickPanel #lanAccess #lanAddress{anchor-name:--network;width:100%;background:var(--panel);text-align:left;border:1px solid var(--line);border-radius:12px;padding:9px 11px;color:var(--ink)}
-#quickPanel #lanAccess #lanAddress:is(:focus-visible,[aria-expanded=true]){outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--tone)}
+#quickPanel #lanAccess #lanAddress{anchor-name:--network;width:100%;background:var(--panel);text-align:left;border:1px solid transparent;border-radius:12px;padding:9px 11px;color:var(--ink)}
+#quickPanel #lanAccess #lanAddress:is(:focus-visible,[aria-expanded=true]){outline:none;border-color:transparent;box-shadow:none}
 #lanNetworks{position:fixed;position-anchor:--network;inset:auto;top:anchor(bottom);left:anchor(left);position-try-fallbacks:flip-block;width:anchor-size(width);box-sizing:border-box;margin:6px 0;padding:5px;background:var(--side);color:var(--ink);border:1px solid var(--edge);border-radius:14px;box-shadow:0 14px 36px #0003;max-height:min(242px,42vh);overflow:auto;scrollbar-width:thin}
 #quickPanel #lanAccess #lanNetworks button{display:block;width:100%;text-align:left;padding:9px 7px;background:transparent;color:var(--ink);border-radius:9px;outline:none;filter:none}
-#quickPanel #lanAccess #lanNetworks button:is(:hover,:focus-visible){background:var(--hover)}
-#quickPanel #lanAccess #lanNetworks button[aria-selected=true]{background:var(--tone)}
-#quickPanel #lanAccess #lanNetworks button:focus-visible{outline:1px solid var(--accent);outline-offset:-1px}
+#quickPanel #lanAccess #lanNetworks button:is(:focus-visible,[aria-selected=true]){background:var(--tone)}
+#quickPanel #lanAccess #lanNetworks button:focus-visible{outline:none;background:var(--hover)}
+#quickPanel #settings :is(#cfgEffort:focus-visible,#lanAddress:focus-visible,.stepper:focus-within,#extraSampling input:focus,#connect input:focus,#cfgSystemPrompt:focus){background:var(--hover)}
+#quickPanel #settings .setting-head button:hover:not(#cfgEffort){border-color:transparent}
+#workspace #device:hover{border-color:var(--line)}
+#workspace #view-xray #btnRefreshXray:hover{border-color:var(--edge)}
+#workspace .file-chip:hover{border-color:var(--line)}
+#workspace .starters button:hover{border-color:var(--line)}
 #lanAccess .netRow{display:grid;grid-template-columns:32px minmax(0,1fr) 17px;gap:10px;align-items:center}
 #lanAccess .netRow i{display:grid;place-items:center;height:32px;border-radius:9px;background:var(--hover);color:var(--sub)}
 #lanAccess .netRow :is(strong,small){display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -218,7 +213,7 @@ body{background:var(--shell);overflow:hidden}
 #quickPanel #lanAccess .lanRow button{background:var(--panel);text-align:center;border:1px solid var(--line)}
 #quickPanel #lanAccess #lanToggle{text-align:center;padding:10px}
 #quickPanel #lanAccess button:enabled{cursor:pointer}
-#quickPanel #lanAccess button:hover:enabled{filter:brightness(1.15)}
+#quickPanel #lanAccess button:not(#lanAddress,[role=option]):hover:enabled{filter:brightness(1.15)}
 #quickPanel #lanAccess button:disabled{opacity:.45}
 #quickPanel #lanAccess .lanRow{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 #quickPanel #lanAccess #lanToggle{background:var(--accent);color:var(--panel);font-weight:600}
@@ -229,4 +224,58 @@ body{background:var(--shell);overflow:hidden}
 #quickPanel #lanAccess .netRow>span{min-width:0}
 #quickPanel #lanAccess #lanAddress{display:block}
 #quickPanel #lanAccess #lanNetworks button{font-weight:400}
-#quickPanel #lanAccess #lanNetworks button[aria-selected=true] i{background:var(--panel)}
+#quickPanel #lanAccess #lanNetworks button:is(:focus-visible,[aria-selected=true]) i{background:var(--panel);color:var(--accent)}
+
+
+/* White uses ink for both the controls and the animated brand. */
+:root:not(.dark) img[src$="/wizza.svg"],:root:not(.dark) .msg-role:before{filter:brightness(0)}
+:root:not(.dark) #settings [type=checkbox]:checked:before{background:white}
+:root:not(.dark) #ctxOut,:root:not(.dark) .legend #outCount:before{background:#aaa}
+:root:not(.dark) .empty .starters button{background:#f5f5f5;color:#333}
+:root:not(.dark) .empty .starters button:hover{background:var(--hover)}
+:root:not(.dark) #pixelSky{filter:grayscale(1) brightness(.47)}
+:root:not(.dark) #workspace #deskPower:not([data-state=on],[data-state=external]),
+:root:not(.dark) :is(.done,.action,#btnSend.ready,#btnStopGen,.stepper button:active,#msgEditor button[value=apply],.layer-cell.mtp,.pick-row[aria-selected=true]>i,.file-remove:hover){background:var(--key);color:white}
+:root:not(.dark) :is(.done,.action,#btnSend.ready):hover{background:#353535;color:white}
+:root:not(.dark) #btnStopGen svg{fill:white;color:white}
+
+/* Glass uses the Dark palette over the native Windows backdrop. */
+@media not (prefers-reduced-transparency:reduce){
+  :root.dark[data-theme=glass], [data-theme=glass] #windowBar,
+  [data-theme=glass] #workspace #sidebar, [data-theme=glass] #workspace #view-chat,
+  [data-theme=glass] #workspace #view-chat.empty{background:transparent}
+  /* Acrylic adds light from the desktop. Tint the shell below Dark and keep the chat nearly opaque. */
+  [data-theme=glass] body{background:rgb(3 3 3 / 78%)}
+  [data-theme=glass] #workspace main{
+    background:color-mix(in srgb,var(--surface) 81%,transparent);
+    box-shadow:0 6px 22px #0002
+  }
+  [data-theme=glass] #workspace main header{background:color-mix(in srgb,var(--surface) 34%,transparent)}
+  [data-theme=glass] #workspace #quickPanel{background:color-mix(in srgb,var(--side) 64%,transparent)}
+  [data-theme=glass] #workspace .composer{background:color-mix(in srgb,var(--composer) 92%,transparent)}
+}
+
+/* Theme picker above the sidebar button. */
+#themeMenu{
+  inset:auto auto 60px 12px;margin:0;width:230px;padding:12px;
+  background:var(--panel);color:var(--ink);border:1px solid var(--rim);border-radius:14px;
+  box-shadow:0 10px 34px #0002
+}
+#themeMenu .quickTitle{padding-left:3px}
+.appearance{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.appearance button{
+  display:grid;gap:5px;justify-items:stretch;align-content:start;min-width:0;
+  font-size:11.5px;line-height:16px;font-weight:500;padding:4px;border:1px solid transparent;
+  border-radius:9px;color:var(--sub);text-align:center
+}
+.appearance button[aria-pressed=true]{border-color:var(--accent);background:var(--tone);color:var(--ink)}
+.appearance button span{
+  height:33px;border-radius:5px;position:relative;overflow:hidden;
+  background:linear-gradient(to right,#242425 26%,#131314 26%);color:#f9f9f9;
+  box-shadow:inset 0 0 0 1px #8883
+}
+.appearance button span:before,.appearance button span:after{content:"";position:absolute;left:36%;height:3px;border-radius:2px;background:currentColor}
+.appearance button span:before{top:8px;width:33%}
+.appearance button span:after{top:15px;width:51%;opacity:.36;box-shadow:0 5px}
+.appearance [data-appearance=light] span{background:linear-gradient(to right,#dedede 26%,#fff 26%);color:#161616}
+.appearance [data-appearance=glass] span{background:linear-gradient(to right,#ffffff26 26%,transparent 26%),linear-gradient(129deg,#222 15%,#5a5a5a 46%,#242424 48%,#101010 92%)}

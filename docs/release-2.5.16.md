@@ -1,15 +1,5 @@
 # Wizza Engine v2.5.16
 
-## NemoChonk on Windows
-
-[Native HyperCore v2](../native-v2/nemo/README.md) builds an expert index from your GGUF, batches verification and reuses idle KV memory for temporary expert slots. AutoTune times Direct and compatible DFlash2 configurations. The native backend requires one visible CUDA GPU with SM 75 or newer. Available memory determines which models fit.
-
-The [two-part Windows archive](../README.md#installation) includes compact NemoChonk and Mixed IQ2_S Muse drafts. Keep both parts together and extract .001 once. The licenses are under `bin/licenses`. Supply a target GGUF. Alternative CUDA and HyperCore workers in the source tree are separate development builds.
-
-## Linux
-
-The server package supports Qwen4 and Flash Next. [Linux Desktop](../desktop/electron/README.md#linux) is available as a source build.
-
 ## Muse Glimmer AutoTune
 
 The gateway compares the hardware plan, local DFlash2, built-in Mixed IQ2_S and ngram-mod where they fit on a qualified Muse Dense v2 worker. It keeps the existing hardware plan on insufficient headroom, failed calibration or loss of a previously passed check. Manual drafts, fixed and stock modes remain under user control. Set `WIZZA_MUSE_TUNE=0` before launch to use the previous planner.

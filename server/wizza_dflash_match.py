@@ -1,5 +1,6 @@
 """Local DFlash-2 discovery. A model name alone is not a compatibility test."""
 from pathlib import Path
+import wizza_library as _library
 import re
 
 from wizza_autotune import inspect_gguf_spec
@@ -42,7 +43,7 @@ def draft_groups(primary: Path, root: Path | None = None):
     for parent in (nearby, nearby / "dflash2", nearby / "draft"):
         if parent.is_dir():
             candidates.update(p.resolve() for p in parent.glob("*.gguf"))
-    library = root / "models" if root else None
+    library = _library.library(root) if root else None
     other = set()
     if library and library.is_dir():
         other = {p.resolve() for p in library.rglob("*.gguf")

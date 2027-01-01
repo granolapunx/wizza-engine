@@ -1,21 +1,19 @@
-"""Four-model, host-local CUDA source build. No Windows executable is run."""
+"""Stage Wizza CUDA on Linux x86-64, then install the validated bundle in bin/."""
+import shutil
+import tempfile
+import platform
 import argparse
 import ctypes
-import json
 import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
-
-import linux_drafts
 
 ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / "bin"
 
 
 def gpu():
-    # CUDA's visible device 0 may not be physical GPU 0. Map via PCI bus address.
     driver = ctypes.CDLL("libcuda.so.1")
     device = ctypes.c_int()
     bus = ctypes.create_string_buffer(32)
@@ -37,76 +35,49 @@ def gpu():
     raise RuntimeError("Unable to map visible CUDA device to nvidia-smi")
 
 
-def dense(index, sm):
-    folder = BIN / f"muse-auto-v2-sm{sm}"
-    script = ROOT / 'native-muse/build_dense.py'
-    if not folder.exists():
-        with tempfile.TemporaryDirectory(dir=ROOT / "cache") as tmp:
-            cmd = [sys.executable, "-B", str(script), str(Path(tmp) / "muse"),
-                   "--install", "--device", index, "--jobs", os.environ["JOBS"]]
-            archive = ROOT / "cache/dense-source.tar.gz"
-            if archive.exists():
-                cmd.extend(["--archive", str(archive)])
-            subprocess.run(cmd, check=True)
-    meta = json.loads((folder / "manifest.json").read_bytes())
-    if (meta.get("system") != "linux" or meta.get("cc") != sm
-            or meta.get("layout") != "dense-stripes-v2" or not meta.get("tested")
-            or meta["qualification"]["graph_cases"] != 220 or "llama-server" not in meta["sha256"]):
-        raise RuntimeError(f"Unqualified Muse worker: {folder}")
-    for filename, digest in meta["sha256"].items():
-        if Path(filename).name != filename:
-            raise ValueError("Invalid Muse worker path")
-        linux_drafts.verify(folder / filename, digest)
-    for patch in ("muse-sm89.patch", "muse-fast.patch", "universal-dense.patch"):
-        linux_drafts.verify(script.parent / patch, meta["patches"][patch])
-    # Keep the generic (unpacked) GGUF path usable for plain tensors and spill.
-    link = BIN / "wizza-gguf"
-    if not os.path.lexists(link):
-        link.symlink_to(folder.name + "/llama-server")
-    env = dict(os.environ, LD_LIBRARY_PATH=str(folder) + os.pathsep + os.getenv("LD_LIBRARY_PATH", ""))
-    subprocess.run([str(folder / "llama-server"), "--version"], env=env, check=True)
-    return folder
-
-
-def verify_cuda():
-    """Exercise the compiled kernels. These probes need no target weights."""
-    for geometry in ("q4_lite", "flash_next"):
-        folder = ROOT / "native-v2" / ("build-spark-" + geometry)
-        subprocess.run(["cmake", "--build", str(folder), "--target", "check_mixed_cuda",
-                        "check_expert_cuda", "check_remote_routing", "-j", os.environ["JOBS"]], check=True)
-        for args in (["check_mixed_cuda", "--all-pairs"], ["check_mixed_cuda"], ["check_expert_cuda"], ["check_remote_routing"]):
-            subprocess.run([str(folder / args[0]), *args[1:]], check=True)
-    for args in (["native-v2/nemo/build.py", "--test"], ["native-v2/nemo/test_pairs.py"],
-                 ["native-v2/nemo/test_sparse.py"], ["native-v2/nemo/test_target.py"],
-                 ["tools/check_muse_pairs.py"]):
-        subprocess.run([sys.executable, "-B", *args], check=True)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--verify", action="store_true", help="Run the four on-device CUDA quantization tests after building")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--arches", help="Comma-separated SMs e.g. 86,89")
+    group.add_argument("--universal", action="store_true", help="Require SM75/86/89/120 and forward PTX")
+    parser.add_argument("--verify", action="store_true", help="Run GPU tests and host validation")
+    parser.add_argument("--work", type=Path, help="Reuse an external CMake build directory")
+    parser.add_argument("--window", type=int, choices=(8, 12, 16), default=16)
+    parser.add_argument("--jobs", type=int, default=min(6,os.cpu_count() or 1))
     args = parser.parse_args()
-    os.chdir(ROOT)
-    index, sm = gpu()
-    os.environ["CUDA_ARCHS"] = str(sm)
-    print(f"Building for physical GPU {index}, sm_{sm}", flush=True)
-    source = os.getenv("WIZZA_DRAFT_DIR")
-    linux_drafts.install(BIN, Path(source) if source else None)
-    subprocess.run(["bash", "native-v2/build-dgx-spark.sh", "all"], check=True)
-    subprocess.run([sys.executable, "-B", "native-v2/nemo/build.py"], check=True)
-    dense(index, sm)
-    for name in ("wizza-engine", "wizza-flashnext"):
-        features = subprocess.check_output([str(BIN / name), "--wizza-pack-features"], text=True)
-        if "split-gu-v2" not in features:
-            raise RuntimeError(f"Missing mixed quant support: {name}")
-        direct = BIN / (name + "-direct")
-        caps = subprocess.check_output([str(direct), "--wizza-pack-features"], text=True).split()
-        if "direct-gu-v1" not in caps or "split-gu-v2" in caps:
-            raise RuntimeError(f"Invalid Direct worker: {direct}")
-    if args.verify:
-        verify_cuda()
-    print("Linux ready: Qwen4, Flash Next, Muse Glimmer and NemoChonk.")
-    print("Run: bash start-wizza-linux.sh models/<target-folder> --mode focus")
+    if not sys.platform.startswith("linux") or platform.machine().lower() not in ("amd64","x86_64"):
+        parser.error("Linux x86-64 is required")
+    # A machine producing a fat binary need not have a GPU attached.
+    architectures = "all" if args.universal else (args.arches or str(gpu()[1]))
+    with tempfile.TemporaryDirectory(prefix="wizza-rtx-") as tmp:
+        work = args.work.resolve() if args.work else Path(tmp)
+        cmd = [sys.executable, "-B", str(ROOT/"native-v2/build_rtx.py"),
+               "--work", str(work), "--arches", architectures, "--jobs", str(args.jobs), "--window", str(args.window)]
+        if not args.verify:
+            cmd.append("--no-tests")
+        subprocess.run(cmd, check=True)
+        stage = work/"out"
+        host = stage/"wizza-runtime-v2/wizza-runtime"
+        products = [
+            host, host.with_name("wizza_runtime.so"),
+            stage/"muse-native-v2/muse.so", stage/"nemo-native-v2/nemo.so",
+            *(stage/"qwen4-native-v2"/(stem+".so") for stem in
+              ("qwen4","qwen4-pipeline","qwen4_hc_q4lite","qwen4_hc_flashnext")),
+        ]
+        for src in products:
+            if not src.is_file() or not src.stat().st_size:
+                raise RuntimeError(f"Missing staged binary {src}")
+        if args.verify:
+            for action in ("verify-all","probe"):
+                subprocess.run([str(host),action],check=True,cwd=stage)
+        for src in products:
+            dest = BIN/src.relative_to(stage)
+            dest.parent.mkdir(parents=True,exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=dest.parent) as folder:
+                fresh = Path(folder)/dest.name
+                shutil.copy2(src,fresh)
+                fresh.replace(dest)
+    print(f"Installed Wizza RTX for {architectures} in {BIN}")
 
 
 if __name__ == "__main__":

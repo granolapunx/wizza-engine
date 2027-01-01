@@ -18,6 +18,9 @@ TOOLS = ROOT / "tools"
 
 # Scripts that cannot run on a clean checkout. They stay available to run by hand.
 SKIP = {
+    "check_qwen4_draft_pack.py": "needs a packed draft path",
+    "check_rtx_json.py": "needs benchmark results",
+    "check_rtx_targets.py": "needs a runtime directory",
     "check_chat_render.py": "needs Playwright and a running Studio server",
     "check_cpu_draft.py": "needs Playwright and a running Studio server",
     "check_muse_pairs.py": "needs a visible CUDA GPU and the built Muse runtime",

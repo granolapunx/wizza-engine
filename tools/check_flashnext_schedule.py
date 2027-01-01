@@ -25,6 +25,8 @@ class FlashNextSchedule(unittest.TestCase):
         for key in list(os.environ):
             if key.startswith("WIZZA_") or key == "CUDA_VISIBLE_DEVICES":
                 os.environ.pop(key)
+        # These fixtures exercise the legacy CLI planner. Native UUID policy is tested in tests/.
+        os.environ["WIZZA_RUNTIME_HOST"] = "0"
         self.path = ROOT / "config/wizza-qwen38-flashnext.json"
         self.raw = json.loads(self.path.read_bytes())
         self.raw["_flash_assets"] = {"verified-test": [12, 34, "test"]}

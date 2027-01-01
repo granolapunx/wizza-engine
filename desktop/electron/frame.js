@@ -44,72 +44,9 @@ document.addEventListener('DOMContentLoaded',()=>{
   for(const tab of document.querySelectorAll('.nav-tab'))nav.observe(tab,{attributes:true,attributeFilter:['class']});
   update();
 
-  // Keep Studio's original select as the single source of truth for mode changes.
-  const select=$('localMode'),line=$('modeLine');
-  const modeData={
-    focus:['Recommended','<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m10 7h-3m-7 10v-3M2 12h3"/>'],
-    lossless:['Precision','<path d="m12 2 8 3v6c0 5-4 9-8 11-4-2-8-6-8-11V5zM8.5 12l2.5 2.5 5-5"/>'],
-    turbo:['Experimental','<path d="M13 2 4 14h7l-1 8 10-13h-8z"/>'],
-    hyper:['Legacy','<path d="m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5"/>']
-  };
-  const row=document.createElement('div');
-  row.className=line.className;row.id='modeLine';row.hidden=line.hidden;
-  line.replaceWith(row);
-  select.hidden=true;row.append(select);
-  row.insertAdjacentHTML('beforeend','<span id="modeCaption">Engine mode</span>'+
-    '<button id="modeTrigger" aria-labelledby="modeCaption modeValue" aria-haspopup="menu" popovertarget="modePicker"><span id="modeValue"></span>'+
-    icon('<path d="m7 10 5-5 5 5m-10 4 5 5 5-5"/>')+'</button>'+
-    '<div id="modePicker" popover role="menu" aria-label="Engine mode"></div>');
-  const popup=$('modePicker'),trigger=$('modeTrigger');
-  const buttons=Array.from(select.options,opt=>{
-    const b=document.createElement('button'),[description,shape]=modeData[opt.value];
-    b.type='button';b.dataset.mode=opt.value;b.setAttribute('role','menuitemradio');
-    b.innerHTML='<span class="modeIcon">'+icon(shape)+'</span><span><b>'+opt.text+'</b><small>'+description+'</small></span>'+
-      icon('<path d="m4 12 5 5L20 6"/>');
-    b.onclick=()=>{
-      popup.hidePopover();
-      if(select.disabled||opt.selected)return;
-      select.value=opt.value;
-      select.dispatchEvent(new Event('change',{bubbles:true}));
-      refreshMode();
-    };
-    popup.appendChild(b);return b;
-  });
-  function refreshMode(){
-    trigger.disabled=select.disabled;
-    const selected=select.selectedOptions[0];
-    if(!selected)return;
-    $('modeValue').innerHTML=icon(modeData[selected.value][1])+selected.text;
-    for(const b of buttons)b.setAttribute('aria-checked',String(b.dataset.mode===selected.value));
-    if(trigger.disabled||row.hidden)popup.hidePopover();
-  }
-  function place(){
-    const r=trigger.getBoundingClientRect();
-    popup.style.left=Math.max(8,r.right-popup.offsetWidth)+'px';
-    popup.style.top=Math.max(34,r.top-popup.offsetHeight-6)+'px';
-  }
-  popup.ontoggle=()=>{
-    const open=popup.matches(':popover-open');
-    trigger.setAttribute('aria-expanded',String(open));
-    if(open){place();buttons[select.selectedIndex]?.focus({preventScroll:true});}
-  };
-  trigger.onkeydown=e=>{
-    if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();popup.showPopover();}
-  };
-  popup.onkeydown=e=>{
-    const i=buttons.indexOf(document.activeElement),n=buttons.length;
-    const target={ArrowDown:(i+1)%n,ArrowUp:(i+n-1)%n,Home:0,End:n-1}[e.key];
-    if(target!==undefined){e.preventDefault();buttons[target].focus();}
-    if(e.key==='Tab')popup.hidePopover();
-  };
-  window.addEventListener('resize',()=>{if(popup.matches(':popover-open'))place();});
-  new MutationObserver(refreshMode).observe($('listLocal'),{childList:true});
-  $('library').addEventListener('beforetoggle',refreshMode);
-  refreshMode();
-
   // Mount the existing Studio controls once, keeping their bindings and persisted values.
   const telemetry=$('btnToggleTelemetry'),header=telemetry.closest('header');
-  header.insertAdjacentHTML('beforeend',btn('quickToggle','Settings',
+  header.insertAdjacentHTML('beforeend',btn('quickToggle','Quick settings',
     '<path d="M3 7h2m6 0h10M3 17h10m6 0h2"/><circle cx="8" cy="7" r="3"/><circle cx="16" cy="17" r="3"/>'));
   header.insertAdjacentHTML('afterend',
     '<div id="quickPanel" role="region" aria-labelledby="railTitle" inert><div class="quickGrid">'+
@@ -242,14 +179,30 @@ document.addEventListener('DOMContentLoaded',()=>{
   for(const [key,label,min,max] of ui.samplingLimits){
     const row=document.createElement('label'),field=document.createElement('input');
     row.textContent=label;
-    Object.assign(field,{type:'number',min,max,step:'0.01',placeholder:'Auto',name:key});
+    Object.assign(field,{type:'number',min,max,step:'any',inputMode:'decimal',placeholder:'Auto',name:key});
     field.value=ui.samplingValue(key)??'';
-    field.oninput=()=>ui.setSampling(key,field.validity.valid?field.valueAsNumber:null);
-    field.onchange=()=>{field.value=ui.samplingValue(key)??'';};
+    field.oninput=()=>{
+      const ok=field.validity.valid;
+      field.setAttribute('aria-invalid',String(!ok));
+      ui.setSampling(key,ok?field.valueAsNumber:null);
+    };
+    field.onchange=()=>{
+      field.value=ui.samplingValue(key)??'';
+      field.setAttribute('aria-invalid','false');
+    };
     row.append(field);extra.append(row);
   }
+  let displayedSource;
+  ui.refreshSamplingFields=source=>{
+    if(displayedSource===source)return;
+    displayedSource=source;
+    for(const input of extra.querySelectorAll('input')){
+      input.value=source.desktopSampling?.[input.name]??'';
+      input.setAttribute('aria-invalid','false');
+    }
+  };
   const reset=$('btnResetSampling');
-  reset.title='Reset sampling and penalties';
+  reset.title='Restore sampling defaults for this model';
   reset.addEventListener('click',e=>{
     e.stopImmediatePropagation();
     extra.querySelectorAll('input').forEach(input=>{input.value='';});
@@ -332,6 +285,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   function showRail(page){
     const monitor=page==='telemetry',isSettings=page==='settings';
     if($('effortMenu').matches(':popover-open'))$('effortMenu').hidePopover();
+    if(page)ui.closeWorkspace?.();
     panel.inert=!page;
     settings.hidden=!isSettings;
     hud.hidden=!monitor;
@@ -345,6 +299,7 @@ document.addEventListener('DOMContentLoaded',()=>{
     if(monitor){ui.refreshRail(ui.telemetry());void ui.poll();}
     else ui.queuePoll();
   }
+  ui.closeRail=()=>showRail(null);
   function dismiss(){
     const owner=hud.hidden?toggle:telemetry;
     showRail(null);owner.focus({preventScroll:true});
@@ -437,8 +392,41 @@ document.addEventListener('DOMContentLoaded',()=>{
     for(const record of records)for(const card of record.addedNodes)
       if(card.classList?.contains('msg-card'))styleCard(card);
   }).observe(list,{childList:true});
-  const theme=()=>window.wizzaHost.theme(document.documentElement.classList.contains('dark'));
-  new MutationObserver(theme).observe(document.documentElement,{attributes:true,attributeFilter:['class']});theme();
+  const themes=[
+    ['dark','Dark','<path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z"/>'],
+    ['light','White','<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>'],
+    ['glass','Glass','<rect x="3" y="8" width="13" height="13" rx="3"/><path d="M8 8V6a3 3 0 0 1 3-3h7a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-2M7 14l2-2m-1 6 5-5"/>']
+  ];
+  const themeButton=$('theme'),root=document.documentElement;
+  const themeOptions='<div class="appearance" role="group" aria-label="Theme">'+
+    themes.map(([key,label])=>'<button type="button" data-appearance="'+key+'"><span aria-hidden="true"></span>'+label+'</button>').join('')+'</div>';
+  document.body.insertAdjacentHTML('beforeend','<div popover id="themeMenu"><div class="quickTitle"><strong>Appearance</strong></div>'+themeOptions+'</div>');
+  const themeMenu=$('themeMenu'),reduced=matchMedia('(prefers-reduced-transparency: reduce)');
+  themeButton.onclick=null;
+  themeButton.popoverTargetElement=themeMenu;
+  const syncMaterial=()=>window.wizzaHost.theme(reduced.matches&&root.dataset.theme==='glass'?'dark':root.dataset.theme);
+  reduced.addEventListener('change',syncMaterial);
+  function chooseTheme(value){
+    const [key,label,shape]=themes.find(([id])=>id===value)||themes[0];
+    root.dataset.theme=key;
+    root.classList.toggle('dark',key!=='light');
+    themeButton.innerHTML=icon(shape);
+    themeButton.title='Theme: '+label;
+    themeButton.setAttribute('aria-label',themeButton.title);
+    themeMenu.querySelectorAll('[data-appearance]').forEach(button=>{
+      button.setAttribute('aria-pressed',String(button.dataset.appearance===key));
+    });
+    syncMaterial();
+    ui.refreshTheme();
+  }
+  themeMenu.querySelectorAll('[data-appearance]').forEach(button=>button.onclick=()=>{
+    chooseTheme(button.dataset.appearance);
+    try{localStorage.setItem('wizza_theme',root.dataset.theme);}catch{}
+    if(themeMenu.matches(':popover-open'))themeMenu.hidePopover();
+  });
+  let savedTheme;
+  try{savedTheme=localStorage.getItem('wizza_theme');}catch{}
+  chooseTheme(savedTheme);
   window.wizzaHost.addEventListener('styles',()=>{
     for(const link of document.querySelectorAll('link[rel="stylesheet"]')){
       const u=new URL(link.href); u.searchParams.set('rev',Date.now());link.href=u.href;

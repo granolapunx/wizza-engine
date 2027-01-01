@@ -10,6 +10,8 @@ def option(args, *names, default=""):
 
 
 def dense_label(cfg):
+    if cfg.get("engine_kind") == "muse_native":
+        return "100% Wizza Native CUDA v2"
     if cfg.get("native_dense_v2"):
         return "Dense v2"
     if cfg.get("dense_source"):
@@ -18,6 +20,8 @@ def dense_label(cfg):
 
 
 def draft_label(cfg):
+    if cfg.get("engine_kind") == "muse_native":
+        return cfg.get("drafter_label") or "Wizza Muse CUDA"
     args = cfg.get("args", [])
     spec = option(args, "--spec-type")
     if "draft-dflash2" in spec:
@@ -30,6 +34,8 @@ def draft_label(cfg):
 
 
 def placement(cfg):
+    if cfg.get("engine_kind") == "muse_native":
+        return "100% Wizza CUDA · Auto-Spill Safe"
     args = cfg.get("args", [])
     if option(args, "-sm", "--split-mode") in ("layer", "row"):
         return "Multi-GPU"

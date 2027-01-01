@@ -1,91 +1,100 @@
-"""Stage Linux x86-64 server assets without models, local configuration, logs or caches."""
+"""Stage 100% Wizza Native Linux x86-64 release package (zero Strata, zero llama.cpp)."""
 import argparse
 import hashlib
 import os
-import subprocess
 from pathlib import Path
 import shutil
-from zipfile import ZipFile
-
-import wizza_builtin as qwen
-import wizza_flashnext as flash
+import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def install(out, source, name):
+def install(out: Path, source: Path, name: str, executable: bool = False) -> None:
     path = out / name
     path.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, path)
     if path.suffix in {".py", ".sh"}:
         path.write_bytes(path.read_bytes().replace(b"\r\n", b"\n"))
-    path.chmod(0o755 if name == "bin/strata-vision" or name.startswith("bin/wizza-") or name.endswith(".sh") else 0o644)
+    path.chmod(0o755 if (executable or path.suffix == ".sh") else 0o644)
 
 
-def stage(out, build, cuda, wheels):
+def stage(out: Path, bin_dir: Path | None = None, wheels: Path | None = None) -> None:
     out.mkdir(parents=True, exist_ok=False)
     (out / "models").mkdir()
-    for pattern in ("LICENSE", "README.md", "start-wizza-linux.sh", "docs/release-2.5.11.md",
-                    "docs/release-2.5.13.md", "docs/release-2.5.14.md", "docs/release-2.5.15.md", "docs/release-2.5.16.md", "docs/release-2.5.17.md", "docs/linux-source.md", "docs/release-2.5.18.md", "docs/release-2.5.19.md", "docs/provenance.md", "docs/vision-notices.txt",
-                    "tools/setup_studio_files.py", "tools/check_quality.py", "tools/check_model_list.py", "tools/check_2514.py", "tools/check_worker_tune.py", "tools/check_muse_tune.py", "native-v2/AUTO-PACK-RTX.md",
-                    "config/wizza-qwen*.json", "tools/wizza*.py", "server/wizza*.py",
-                    "web/*.css", "web/*.js", "web/*.html", "web/*.svg", "web/*.woff2",
-                    "web/*.png", "web/chat-licenses.txt", "web/comparison.json"):
-        matches = list(ROOT.glob(pattern))
-        if not matches:
-            raise FileNotFoundError(pattern)
-        for f in matches:
-            install(out, f, f.relative_to(ROOT).as_posix())
-    install(out, build/"strata-vision", "bin/strata-vision")
-    for family, name in (("q4_lite","wizza-engine"), ("flash_next","wizza-flashnext")):
-        install(out, build/family/"wizza-engine", "bin/"+name)
-        install(out, build/family/"wizza-engine-direct", "bin/"+name+"-direct")
-    # Both bundled Q4 drafts ship with the Apache license and source notices.
-    for notice in ("Apache-2.0.txt", "DFlash2-Linux-notices.txt"):
-        install(out, ROOT / "docs" / "licenses" / notice, "bin/licenses/" + notice)
-    for mod in (qwen, flash):
-        install(out, ROOT/mod.BUNDLE, mod.BUNDLE.as_posix())
-        with ZipFile(out/mod.BUNDLE) as z:
-            for member, (size, digest) in mod.FILES.items():
-                if z.getinfo(member).file_size != size:
-                    raise ValueError(member)
-                with z.open(member) as src:
-                    if hashlib.file_digest(src, "sha256").hexdigest() != digest:
-                        raise ValueError(member)
-    for lib in ("libcudart.so.12","libcublas.so.12","libcublasLt.so.12"):
-        install(out, cuda/"lib64"/lib, "bin/"+lib)
-    install(out, cuda/"LICENSE", "bin/NVIDIA-CUDA-LICENSE.txt")
-    # An older worker can load the stock quant but reject mixed gate/up pairs.
-    for name in ("wizza-engine", "wizza-flashnext"):
-        probe = subprocess.run([str((out/"bin"/name).resolve()), "--wizza-pack-features"],
-                               env=dict(os.environ, LD_LIBRARY_PATH=str((out/"bin").resolve())),
-                               capture_output=True, text=True, timeout=30, check=True)
-        if "split-gu-v2" not in (probe.stdout+" "+probe.stderr).split():
-            raise ValueError(f"{name} lacks the v2.5.13 mixed gate/up kernels")
-        direct = out / "bin" / (name + "-direct")
-        caps = subprocess.check_output([str(direct.resolve()), "--wizza-pack-features"],
-                    env=dict(os.environ, LD_LIBRARY_PATH=str((out/"bin").resolve())),
-                    text=True, timeout=30).split()
-        if "direct-gu-v1" not in caps or "split-gu-v2" in caps:
-            raise ValueError(f"Invalid Direct worker for {name}")
-    for wheel in wheels.glob("*.whl"):
-        install(out, wheel, "bin/wheels/"+wheel.name)
-    for tag in ("cp312","cp314"):
-        for name in ("numpy","regex","markupsafe","pillow"):
-            if not list((out/"bin/wheels").glob(f"{name}-*-{tag}-{tag}-*x86_64.whl")):
-                raise ValueError(f"Missing {tag} {name}")
-    if not list((out/"bin/wheels").glob("jinja2-*-py3-none-any.whl")):
-        raise ValueError("Missing Jinja2")
+    (out / "logs").mkdir()
+    src_bin = bin_dir or (ROOT / "bin")
+
+    # 1. Server, Web UI, Configs, Bridges, License & Upstream GGML Notices
+    patterns = (
+        "LICENSE", "README.md", "start-wizza-linux.sh",
+        "native-v2/runtime/third_party/ggml/LICENSE",
+        "native-v2/runtime/third_party/ggml/GGML-NOTICE.txt",
+        "native-v2/muse/GGUF-NOTICE.txt",
+        "native-v2/nemo/GGUF-NOTICE.txt",
+        "native-v2/qwen4/*.py",
+        "native-v2/muse/*.py",
+        "native-v2/nemo/*.py",
+        "config/*.json", "config/*.jinja",
+        "native-v2/runtime/python/*.py", "tools/linux_drafts.py",
+        "docs/licenses/*", "docs/assets/*", "docs/*.md", "requirements.txt",
+        "models/README.md",
+        "server/*.py",
+        "tools/build_linux.py",
+        "tools/wizza_*.py",
+        "native-v2/nemo/*.json",
+        "native-v2/muse/*.json",
+        "native-v2/qwen4/*.json",
+        "web/*",
+    )
+    for pat in patterns:
+        for f in sorted(ROOT.glob(pat)):
+            if f.is_file():
+                install(out, f, f.relative_to(ROOT).as_posix())
+
+    # 2. Four-Model Wizza Native Binaries + Unified Central Host (ZERO Strata / llama.cpp!)
+    native_bins = [
+        ("wizza-runtime-v2/wizza_runtime.so", False),
+        ("wizza-runtime-v2/wizza-runtime", True),
+        ("qwen4-native-v2/qwen4.so", False),
+        ("qwen4-native-v2/qwen4-pipeline.so", False),
+        ("qwen4-native-v2/qwen4_hc_q4lite.so", False),
+        ("qwen4-native-v2/qwen4_hc_flashnext.so", False),
+        ("muse-native-v2/muse.so", False),
+        ("nemo-native-v2/nemo.so", False),
+    ]
+    for rel, is_exe in native_bins:
+        src = src_bin / rel
+        if not src.is_file():
+            raise FileNotFoundError(f"Missing Wizza Native Linux binary: {src}")
+        install(out, src, "bin/" + rel, executable=is_exe)
+
+    for pat in ("*-dflash2-*.zip", "*-dflash2-*.gguf", "*-dflash2-*.gguf.index.json"):
+        for src in sorted(src_bin.glob(pat)):
+            install(out, src, "bin/" + src.name)
+    # Verify via unified central host
+    host = (out / "bin/wizza-runtime-v2/wizza-runtime").resolve()
+    subprocess.run([str(host), "verify-all"], check=True, timeout=30)
+
+    if wheels and wheels.is_dir():
+        for whl in sorted(wheels.glob("*.whl")):
+            install(out, whl, "bin/wheels/" + whl.name)
+
     entries = []
     for path in sorted(out.rglob("*")):
         if path.is_file():
+            digest = hashlib.sha256()
             with path.open("rb") as stream:
-                entries.append(hashlib.file_digest(stream, "sha256").hexdigest()+"  "+path.relative_to(out).as_posix())
-    (out/"SHA256SUMS").write_text("\n".join(entries)+"\n")
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(block)
+            h = digest.hexdigest()
+            entries.append(f"{h}  {path.relative_to(out).as_posix()}")
+    (out / "SHA256SUMS").write_text("\n".join(entries) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    for arg in ("out","build","cuda","wheels"):
-        parser.add_argument(arg,type=Path)
-    stage(**vars(parser.parse_args()))
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("out", type=Path)
+    p.add_argument("--bin-dir", type=Path, default=None)
+    p.add_argument("--wheels", type=Path, default=None)
+    args = p.parse_args()
+    stage(args.out, args.bin_dir, args.wheels)

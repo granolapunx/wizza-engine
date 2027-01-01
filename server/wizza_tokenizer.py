@@ -9,6 +9,7 @@ from __future__ import annotations
 import codecs
 import functools
 import json
+import math
 import re
 from pathlib import Path
 from typing import Any
@@ -391,68 +392,162 @@ class StreamUtf8Decoder:
 
 _RE_TOOL_BLOCK = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.S)
 _RE_FN_TAG = re.compile(r"<function=([^>\n]+)>\s*(.*?)\s*</function>", re.S)
-_RE_PARAM_TAG = re.compile(r"<parameter=([^>\n]+)>\s*(.*?)\s*</parameter>", re.S)
+_RE_PARAM_TAG = re.compile(r"<parameter=([^>\n]+)>(.*?)</parameter>", re.S)
+_JSON_TYPES = {dict: "object", list: "array", str: "string", bool: "boolean",
+               int: "integer", float: "number", type(None): "null"}
 
 
-def parse_qwen4_tool_calls(text: str) -> tuple[str, list[dict[str, Any]]]:
-    """Extract Qwen4 XML or JSON <tool_call> blocks from assistant text.
+def _resolve_schema(schema, root):
+    """Follow local JSON pointers only. Cycles and unknown schemas leave text alone."""
+    seen = set()
+    while isinstance(schema, dict) and "$ref" in schema:
+        ref = schema["$ref"]
+        if not isinstance(ref, str) or not ref.startswith("#/") or ref in seen:
+            return {}
+        seen.add(ref)
+        schema = root
+        for key in ref[2:].split("/"):
+            if not isinstance(schema, dict):
+                return {}
+            schema = schema.get(key.replace("~1", "/").replace("~0", "~"))
+    return schema if isinstance(schema, dict) else {}
 
-    Returns (cleaned_text_without_tool_blocks, list_of_openai_tool_calls).
-    """
+
+def _schema_types(schema, root):
+    kind = schema.get("type")
+    if isinstance(kind, str):
+        return {kind}
+    if isinstance(kind, list):
+        return {k for k in kind if isinstance(k, str)}
+    # For a union, an untyped alternative can admit arbitrary text.
+    variants = schema.get("anyOf", schema.get("oneOf"))
+    if not isinstance(variants, list):
+        return set()
+    kinds = set()
+    for variant in variants:
+        name = _resolve_schema(variant, root).get("type")
+        if not isinstance(name, str):
+            return set()
+        kinds.add(name)
+    return kinds
+
+
+def _matches_type(value, types):
+    # bool is a subclass of int in Python, but distinct in JSON.
+    return (_JSON_TYPES.get(type(value)) in types
+            or (type(value) is int and "number" in types))
+
+
+def _finite_number(token):
+    number = float(token)
+    if not math.isfinite(number):
+        raise ValueError("Non-finite tool argument")
+    return number
+
+
+def _tool_value(value, schema, root, depth=0):
+    """Normalize a tool value by declared type, without guessing from its spelling."""
+    if depth >= 64:
+        return value
+    schema = _resolve_schema(schema, root)
+    types = _schema_types(schema, root)
+    if isinstance(value, str):
+        if not types or "string" in types:
+            return value
+        # Qwen sometimes spells XML boolean values as Python True/False.
+        if "boolean" in types:
+            literal = value.strip().lower()
+            if literal in ("true", "false"):
+                return literal == "true"
+        try:
+            decoded = json.loads(value, parse_float=_finite_number, parse_constant=_finite_number)
+            if not _matches_type(decoded, types):
+                return value
+        except (ValueError, RecursionError):
+            return value
+        value = decoded
+    elif "string" in types and not _matches_type(value, types):
+        # JSON fallback may deliver a typed value for a field like write.content.
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    if isinstance(value, dict):
+        props = schema.get("properties")
+        extra = schema.get("additionalProperties")
+        if isinstance(props, dict) or isinstance(extra, dict):
+            props = props if isinstance(props, dict) else {}
+            return {k: _tool_value(v, props.get(k, extra), root, depth + 1)
+                    for k, v in value.items()}
+    if isinstance(value, list) and isinstance(schema.get("items"), dict):
+        return [_tool_value(v, schema["items"], root, depth + 1) for v in value]
+    return value
+
+
+def _tool_arguments(args, schema):
+    """The outer OpenAI arguments envelope is serialized exactly once."""
+    if isinstance(args, str):
+        if not schema:
+            return args
+        try:
+            obj = json.loads(args, parse_float=_finite_number, parse_constant=_finite_number)
+        except (ValueError, RecursionError):
+            return args
+        if not isinstance(obj, dict):
+            return args
+        normalized = _tool_value(obj, schema, schema)
+        if normalized == obj:
+            return args
+        args = normalized
+    elif isinstance(args, dict) and schema:
+        args = _tool_value(args, schema, schema)
+    return json.dumps(args, ensure_ascii=False)
+
+
+def parse_qwen4_tool_calls(
+    text: str, tools: list[dict[str, Any]] | None = None,
+) -> tuple[str, list[dict[str, Any]]]:
+    """Extract Qwen XML/JSON tool calls using only this request's tool definitions."""
     if "<tool_call>" not in text:
         return text, []
-    calls: list[dict[str, Any]] = []
-    idx = 0
+    schemas = {}
+    for tool in tools or ():
+        if not isinstance(tool, dict):
+            continue
+        fn = tool.get("function", tool)
+        if not isinstance(fn, dict) or not isinstance(fn.get("name"), str):
+            continue
+        schema = fn.get("parameters", fn.get("input_schema"))
+        if isinstance(schema, dict):
+            schemas[fn["name"]] = schema
 
-    def _coerce(raw_val: str) -> Any:
-        s = raw_val.strip()
-        if s in ("true", "false", "null") or (s and s[0] in "{[\"-0123456789"):
-            try:
-                return json.loads(s)
-            except Exception:
-                return raw_val
-        return raw_val
-
+    calls = []
     for m in _RE_TOOL_BLOCK.finditer(text):
         body = m.group(1).strip()
-        fn_m = _RE_FN_TAG.search(body)
+        fn_m = None if body.startswith("{") else _RE_FN_TAG.search(body)
         if fn_m:
             name = fn_m.group(1).strip()
-            params_body = fn_m.group(2)
-            args: dict[str, Any] = {}
-            for pm in _RE_PARAM_TAG.finditer(params_body):
-                k = pm.group(1).strip()
+            args = {}
+            for pm in _RE_PARAM_TAG.finditer(fn_m.group(2)):
+                # Remove only the template's single framing newline on either side.
+                # Spaces, indentation, blank lines and literal quotes are file data.
                 v = pm.group(2)
-                if v.startswith("\n"):
-                    v = v[1:]
-                if v.endswith("\n"):
-                    v = v[:-1]
-                args[k] = _coerce(v)
-            calls.append({
-                "index": idx,
-                "id": f"call_wizza_{idx}_{abs(hash((name, json.dumps(args, sort_keys=True, ensure_ascii=False)))) % 1000000:06d}",
-                "type": "function",
-                "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)},
-            })
-            idx += 1
+                v = v.removeprefix("\r\n") if v.startswith("\r\n") else v.removeprefix("\n")
+                v = v.removesuffix("\r\n") if v.endswith("\r\n") else v.removesuffix("\n")
+                args[pm.group(1).strip()] = v
         else:
-            # JSON fallback format: <tool_call>{"name": "...", "arguments": {...}}</tool_call>
             try:
-                obj = json.loads(body)
-                if isinstance(obj, dict) and "name" in obj:
-                    a = obj.get("arguments", {})
-                    calls.append({
-                        "index": idx,
-                        "id": f"call_wizza_{idx}_{abs(hash(body)) % 1000000:06d}",
-                        "type": "function",
-                        "function": {
-                            "name": str(obj["name"]),
-                            "arguments": a if isinstance(a, str) else json.dumps(a, ensure_ascii=False),
-                        },
-                    })
-                    idx += 1
-            except Exception:
-                pass
+                obj = json.loads(body, parse_float=_finite_number, parse_constant=_finite_number)
+            except (ValueError, RecursionError):
+                continue
+            if not isinstance(obj, dict) or "name" not in obj:
+                continue
+            name = str(obj["name"])
+            args = obj.get("arguments", {})
 
-    cleaned = _RE_TOOL_BLOCK.sub("", text).strip()
-    return cleaned, calls
+        idx = len(calls)
+        calls.append({
+            "index": idx,
+            "id": f"call_wizza_{idx}_{abs(hash(body)) % 1000000:06d}",
+            "type": "function",
+            "function": {"name": name, "arguments": _tool_arguments(args, schemas.get(name))},
+        })
+
+    return _RE_TOOL_BLOCK.sub("", text).strip(), calls

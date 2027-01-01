@@ -11,6 +11,7 @@ set "PYTHONDONTWRITEBYTECODE=1"
 set "PYTHONNOUSERSITE=1"
 set "PYTHONHOME="
 set "PYTHONPATH="
+if not defined WIZZA_RTX_PROFILE set "WIZZA_RTX_PROFILE=micro"
 rem The launcher detects terminal color support and honors NO_COLOR.
 
 if exist "%WIZZA_DIR%\bin" set "PATH=%WIZZA_DIR%\bin;%PATH%"

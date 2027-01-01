@@ -34,6 +34,8 @@ class Planner(unittest.TestCase):
         self.addCleanup(env.stop)
         for k in ('WIZZA_AUTOTUNE', 'WIZZA_CALIBRATION', 'CUDA_VISIBLE_DEVICES'):
             os.environ.pop(k, None)
+        # These fixtures exercise the legacy CLI planner. Native UUID policy is tested in tests/.
+        os.environ["WIZZA_RUNTIME_HOST"] = "0"
         self.profile = ROOT/'config/wizza-qwen4-focus.json'
         self.cfg = json.loads(self.profile.read_text(encoding='utf-8-sig'))
 

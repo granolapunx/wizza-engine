@@ -1,0 +1,18 @@
+#wz-footer #wz-tools{anchor-name:--tools;justify-self:end;color:var(--sub)}
+#wz-tools svg:last-child{width:11px}
+#wz-tool-menu{position-anchor:--tools;right:anchor(right);bottom:anchor(top)}
+#wz-tool-menu #wz-agent{border:0;margin:0}
+#wz-tool-menu:popover-open{width:min(218px,82vw)}
+#wz-tool-menu #wz-manage{border-top:1px solid var(--line);margin-top:4px;border-radius:0 0 7px 7px}
+#wz-mcp{width:min(530px,90vw);max-height:86vh;border:1px solid var(--edge);background:var(--panel);color:var(--ink);border-radius:16px;padding:20px;font:13px/1.55 var(--sans)}
+#wz-mcp>div,#wz-servers>div{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#wz-servers>div{border-bottom:1px solid var(--line);padding:9px 0}
+#wz-servers div div{flex:1;min-width:0;overflow-wrap:anywhere}
+#wz-servers small{display:block;color:var(--quiet)}
+#wz-mcp p{font-size:12px;margin:4px 0 10px;color:var(--sub)}
+#wz-mcp label{display:block;margin-top:16px;font-weight:550}
+#wz-mcp textarea{background:var(--surface);color:var(--ink);font:12px/1.55 var(--mono);width:100%;padding:10px;height:190px;border:1px solid var(--line);border-radius:9px;resize:vertical;margin-bottom:10px}
+#wz-mcp-error{font-size:12px;color:var(--danger);overflow-wrap:anywhere}
+#wz-mcp button{font-size:12px;flex:none}
+#wz-mcp-save{background:var(--ink);color:var(--surface)}
+@container conversation (max-width:450px){#wz-tools span,#wz-tools svg:last-child{display:none}}

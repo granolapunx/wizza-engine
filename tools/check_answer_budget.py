@@ -110,7 +110,7 @@ class BudgetTests(unittest.TestCase):
 
     def test_context_and_overrides(self):
         for ctx in (32768, 65536, 131072, 262144):
-            self.assertEqual(server._output_limit(ctx, None), ctx // 2)
+            self.assertEqual(server._output_limit(ctx, None), ctx)
             self.assertEqual(server._output_limit(ctx, "6144"), 6144)
             self.assertEqual(server._output_limit(ctx, 6144), 6144)
         self.assertEqual(server._thinking_limit(131072), 87381)

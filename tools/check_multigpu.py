@@ -24,6 +24,8 @@ class TestLinks(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+        # These fixtures exercise the legacy CLI planner. Native UUID policy is tested in tests/.
+        os.environ["WIZZA_RUNTIME_HOST"] = "0"
         self.profile = ROOT / "config/wizza-qwen4-focus.json"
         self.cfg = json.loads(self.profile.read_bytes())
         self.hw = hardware(card(86,24,23,0), card(86,24,23,1), card(89,48,46,2))
@@ -77,6 +79,8 @@ class TestLinks(unittest.TestCase):
         self.assertEqual(len(tune._get_arg(c["args"], "-ts").split(",")), 2)
 
     def test_flash_and_opt_out(self):
+        # These fixtures exercise the legacy CLI planner. Native UUID policy is tested in tests/.
+        os.environ["WIZZA_RUNTIME_HOST"] = "0"
         self.profile = ROOT / "config/wizza-qwen38-flashnext.json"
         self.cfg = json.loads(self.profile.read_bytes())
         c, r = self.plan("1,0", 39)

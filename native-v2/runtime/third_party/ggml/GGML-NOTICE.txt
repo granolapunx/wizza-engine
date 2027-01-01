@@ -1,0 +1,11 @@
+Upstream ggml Format Data & License Notice — Wizza Native Runtime
+================================================================
+
+Wizza Native Runtime uses GGUF tensor layout definitions and IQ numerical
+codebook tables derived directly from upstream ggml (MIT License,
+pinned revision 3cf03257f219afbe7334045ff7c6a06ac68c627d).
+
+No runtime library, compiler patch, worker executable, or backend code from
+llama.cpp or Strata is linked, compiled, or invoked by Wizza Native Runtime.
+
+See LICENSE in this directory for the full upstream ggml MIT License text.

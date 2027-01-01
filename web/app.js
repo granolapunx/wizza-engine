@@ -4,7 +4,6 @@
 
   const STORAGE_KEY = "wizza_studio_v1";
   const DEFAULT_LOCAL_BASE = `${window.location.origin}/v1`;
-  const QSA_LAYERS = new Set([3, 7, 11, 15, 19, 23, 27, 31, 35, 39]);
 
   const SYSTEM_PRESETS = {
     default: "",
@@ -39,7 +38,11 @@
     input.checked = !!settings.qwen4Native;
     $("nativeHint").textContent = input.disabled ? "Select a reasoning level above to enable this." : "Use the model’s own reasoning template.";
   }
+  function samplingSource(settings, local) {
+    return (local && window.wizzaUI?.modelSampling?.(settings.thinking)) || settings;
+  }
   function samplingValues(settings, local) {
+    const source = samplingSource(settings, local);
     const positions = settings.thinking === "off"
       ? {temp:0.7, topP:0.85, topK:20} : nativeThinking(settings, local)
       ? {temp:1, topP:0.95, topK:20} : {temp:0.7, topP:0.9, topK:20};
@@ -48,8 +51,8 @@
     const fallback = external ? (settings.thinking === "off"
       ? {temp:0.7, topP:0.8} : {temp:1, topP:0.95}) : {};
     return samplingFields.map(([id, output, key, param]) => {
-      const value = settings[key] ?? fallback[key];
-      const disabled = (key === "topK" && !local) || (key !== "temp" && settings.temp === 0);
+      const value = source[key] ?? fallback[key];
+      const disabled = (key === "topK" && !local) || (key !== "temp" && source.temp === 0);
       return {id, output, key, param, value, disabled, position:value ?? positions[key]};
     });
   }
@@ -63,6 +66,8 @@
     for (const {param, value, disabled} of samplingValues(settings, local)) {
       if (!disabled && value != null) body[param] = Number(value);
     }
+    const source = samplingSource(settings, local);
+    if (source !== settings) Object.assign(body, source.desktopSampling);
     if (nativeThinking(settings, local)) body.qwen4_native = true;
     if (Number(maxTokens)>0) body.max_tokens = Number(maxTokens);
     if (Number(seed)>0) body.seed = Number(seed);
@@ -343,12 +348,21 @@
       position(menu);
     }
     const panel=$("chatModelState"), stateButton=$("modelStateButton");
-    stateButton.onclick=()=>{
-      if(panel.matches(":popover-open")) return panel.hidePopover();
+    // Associate custom pickers with their triggers so pointer light-dismiss
+    // doesn't close the menu before the same button's click can toggle it.
+    function bindPicker(button,menu,show){
+      button.popoverTargetElement=menu;
+      button.onclick=e=>{
+        e.preventDefault(); // open() positions and focuses the menu itself
+        if(menu.matches(":popover-open")) return menu.hidePopover();
+        show();
+      };
+    }
+    bindPicker(stateButton,panel,()=>{
       paintChatState(state.telemetry);
       open(panel,stateButton);
       void pollTelemetry();
-    };
+    });
     $("openPerformance").onclick=()=>{panel.hidePopover();switchView("xray");};
     for (const menu of [modes,effortMenu,models,panel]) {
       menu.addEventListener("beforetoggle",e=>{
@@ -399,7 +413,7 @@
       modes.querySelector('[aria-selected="true"]')?.focus({preventScroll:true});
     }
     for (const button of [$("reasonButton"), $("cfgEffort")]) {
-      button.onclick=()=>reasoning(button);
+      bindPicker(button,$(button.getAttribute("aria-controls")),()=>reasoning(button));
       button.onkeydown=e=>{
         if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();reasoning(button);}
       };
@@ -468,12 +482,12 @@
       draw();
     }
     for (const button of [$("selectModel"),$("changeModel")]){
-      button.onclick=()=>{
+      bindPicker(button,models,()=>{
         filter.value="";
         open(models,button);
         discover();
         filter.focus({preventScroll:true});
-      };
+      });
     }
     filter.oninput=draw;
     $("rescan").onclick=discover;
@@ -593,24 +607,118 @@
     $(id).style.width = Math.max(0, Math.min(100, pct || 0)) + "%";
   }
 
-  function initLayerMatrix() {
+  // A cell represents a target block. Draft networks are reported separately.
+  let layerKey = "", logKey = "", logText = "", lastSession = "", followLogs = true;
+  const layerNames = {SWA:"Sliding window attention", Full:"Full attention", GDN:"Gated DeltaNet",
+    QSA:"Qwen sparse attention", SSM:"State space", Index:"Indexed attention", Attn:"Attention"};
+  function renderLayers(hc) {
     const grid = $("layerMatrixGrid");
     if (!grid) return;
-    grid.innerHTML = "";
-    for (let l = 0; l < 40; l++) {
-      const isQsa = QSA_LAYERS.has(l);
-      const cell = document.createElement("div");
-      cell.className = `layer-cell ${isQsa ? "qsa" : "gdn"}`;
-      const quant = l < 10 ? "Q5_K/Q5_K INT8" : "IQ4_XS/Q4_K INT8";
-      cell.title = `Layer ${l}: ${isQsa ? "QSA Sparse Attention + INT8 KV" : "Gated DeltaNet Linear State"} • 256 Experts (${quant} __dp4a)`;
-      cell.innerHTML = `<div>L${String(l).padStart(2, "0")}</div><div>${isQsa ? "QSA" : "GDN"}</div>`;
-      grid.appendChild(cell);
+    const types = Array.isArray(hc.layer_types) ? hc.layer_types.slice(0,512) : [];
+    const key = JSON.stringify([types,hc.moe_layers,hc.sliding_window,hc.prompt_kernels_line]);
+    if (key===layerKey) return;
+    const moe = new Set(hc.moe_layers || []);
+    const legend = $("layerLegend");
+    grid.replaceChildren();
+    legend.replaceChildren();
+    $("xrKernelLine").textContent = hc.prompt_kernels_line || "";
+    $("layerCount").textContent = types.length ? String(types.length) : "";
+    if(!types.length){
+      grid.textContent="Layer layout unavailable for this session.";
+      layerKey=key;
+      return;
     }
-    const mtpCell = document.createElement("div");
-    mtpCell.className = "layer-cell mtp";
-    mtpCell.title = "HyperMTP-3 Speculative Draft Layer: 256 Experts (IQ4_NL/IQ4_NL 432 MiB) + 72,058-token Multilingual/Code Q4_0 Head";
-    mtpCell.innerHTML = `<div>MTP</div><div>IQ4</div>`;
-    grid.appendChild(mtpCell);
+    const cols = [13,12,10,8].find(n=>types.length%n===0) || 10;
+    grid.style.setProperty("--layer-cols",cols);
+    const counts = new Map();
+    types.forEach((type,i)=>{
+      const kind = Object.hasOwn(layerNames,type) ? type : "Unknown";
+      const cell = document.createElement("div");
+      cell.className="layer-cell";
+      cell.dataset.kind=kind;
+      const expert = moe.has(i);
+      cell.classList.toggle("is-moe",expert);
+      cell.title = "Layer "+i+" · "+(layerNames[kind]||kind)
+        +(kind==="SWA" && hc.sliding_window ? " · "+Number(hc.sliding_window).toLocaleString("en-US")+" tokens" : "")
+        +(moe.size ? expert ? " · MoE" : " · Dense" : "");
+      cell.setAttribute("aria-label",cell.title);
+      const id=document.createElement("span"), label=document.createElement("b");
+      id.textContent="L"+String(i).padStart(2,"0");
+      label.textContent=kind;
+      cell.append(id,label);
+      grid.append(cell);
+      counts.set(kind,(counts.get(kind)||0)+1);
+    });
+    if(moe.size)counts.set("MoE",moe.size);
+    for(const [kind,count] of counts){
+      const item=document.createElement("span");
+      item.dataset.kind=kind;
+      item.textContent=(kind==="MoE" ? "MoE" : layerNames[kind]||kind)+" "+count;
+      legend.append(item);
+    }
+    layerKey=key;
+  }
+
+  function setFollow(active){
+    followLogs=active;
+    $("logFollow").setAttribute("aria-pressed", String(active));
+    $("logFollow").title=active?"Pause auto-scroll":"Follow newest events";
+  }
+  function initLayerMatrix(){
+    // Electron also uses this boot call to install its Studio adapter.
+    renderLayers({});
+  }
+  function initEngineLog(){
+    const box=$("xrayLogConsole");
+    if(!box)return;
+    $("logFollow").onclick=()=>{
+      setFollow(!followLogs);
+      if(followLogs)box.scrollTop=box.scrollHeight;
+    };
+    box.addEventListener("scroll",()=>{
+      if(followLogs && box.scrollHeight-box.clientHeight-box.scrollTop>24)setFollow(false);
+    },{passive:true});
+    $("logCopy").onclick=()=>copyText(logText,"Engine log copied");
+  }
+  function renderEngineLog(hc,model){
+    const box=$("xrayLogConsole");
+    if(!box)return;
+    const session=hc.run_id||model||"";
+    if(lastSession!==session){
+      lastSession=session;logKey="";setFollow(true);
+    }
+    if (!Array.isArray(hc.log_events) && !Array.isArray(hc.recent_logs))return;
+    const rows=Array.isArray(hc.log_events) ? hc.log_events : hc.recent_logs.map(line=>{
+      const match=String(line).match(/^(?:\[\d{4}-\d\d-\d\d )?(\d\d:\d\d:\d\d)\]?\s+(.*)$/);
+      return {time:match?.[1]||"",tag:"LOG",message:match?.[2]||String(line)};
+    });
+    const next=JSON.stringify(rows);
+    if(next===logKey)return;
+    logKey=next;
+    const oldTop=box.scrollTop, out=document.createDocumentFragment();
+    logText=rows.map(r=>[r.time,r.tag,r.message].join("  ")).join("\n");
+    $("logCopy").disabled=!rows.length;
+    $("logCount").textContent=rows.length ? rows.length+" event"+(rows.length===1?"":"s") : "";
+    for(const r of rows){
+      const line=document.createElement("div"), stamp=document.createElement("time"),
+            tag=document.createElement("b"), message=document.createElement("span");
+      line.className="engine-event";
+      line.dataset.tag=r.tag;
+      stamp.textContent=r.time;
+      tag.textContent=r.tag;
+      for(const part of String(r.message).split(/(\b[\d,.]+(?:\s?(?:tok\/s|GiB|MiB|ms|tok|s)\b|%)|DFlash2|AutoPack|Direct)/g)){
+        if(!part)continue;
+        if(/^(?:\d[\d,.]*(?:\s?(?:tok\/s|GiB|MiB|ms|tok|s)|%)|DFlash2|AutoPack|Direct)$/.test(part)){
+          const value=document.createElement("strong");
+          value.textContent=part;
+          message.append(value);
+        }else message.append(part);
+      }
+      line.append(stamp,tag,message);
+      out.append(line);
+    }
+    box.replaceChildren(rows.length ? out : "Waiting for engine events…");
+    box.scrollTop=followLogs ? box.scrollHeight : oldTop;
   }
 
   // ---------------- Markdown & <think> Parser ----------------
@@ -691,6 +799,7 @@
   }
   function totalLabel(metrics) {
     const label = metrics.status === "stopped" ? "Stopped after" :
+      metrics.status === "incomplete" ? "Incomplete after" :
       metrics.status === "error" ? "Failed after" :
       metrics.status === "limit" ? "Token limit after" : "Completed in";
     return label + " " + elapsed(metrics.totalMs);
@@ -855,6 +964,7 @@
     last.content = "";
     last.think = "";
     last.metrics = null;
+    delete last.run;
     last.model = state.settings.model;
     last.ts = Date.now();
     renderChatMessages();
@@ -875,6 +985,7 @@
     for (const m of sess.messages) {
       if (m.id === asstMsg.id) break;
       if (m.role === "user" || m.role === "assistant") {
+        if (m.run?.status==="error" && m.role==="assistant") continue;
         apiMessages.push(m);
       }
     }
@@ -906,13 +1017,14 @@
     const metricsSlot = card?.querySelector(".msg-metrics");
 
     const tStart = performance.now();
+    const run = window.wizzaUI?.startRun?.(sess, asstMsg, localNative, state.abortCtrl.signal);
     let tFirstToken = null;
     let tLastToken = null;
     let rawAccum = "";
     let reasonAccum = "";
 
     let usage = null;
-    let frame = 0, lastPaint = -Infinity;
+    let frame = 0, lastPaint = -Infinity, codePending=false, writingCode=false;
     const sc = $("chatScroll");
     bodySlot.classList.add("streaming");
     const renderLive=window.WizzaRender.stream(bodySlot);
@@ -940,7 +1052,15 @@
     let renderedReasoning = null;
     const flushDom = (streaming) => {
       const follow = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 110;
-      const parsed = splitThinkAndAnswer(rawAccum, reasonAccum);
+      if(codePending && streaming){
+        const draft=run?.writing?.();
+        writingCode=!!draft;
+        if(writingCode && startedThinking!==null)endedThinking ??= performance.now();
+        window.wizzaUI?.liveCode?.(asstMsg,draft);
+        codePending=false;
+      }
+      const responseParts = splitThinkAndAnswer(rawAccum, reasonAccum);
+      const parsed = run?.visible?.(responseParts) ?? responseParts;
       asstMsg.content = parsed.answer;
       asstMsg.think = parsed.think;
       if (parsed.think) {
@@ -961,7 +1081,7 @@
       // Avoid a partial <think> tag flashing before the next network chunk.
       const visible=streaming ? parsed.answer.replace(/<(?:t(?:h(?:i(?:n(?:k)?)?)?)?)?$/,"") : parsed.answer;
       renderLive(visible,streaming);
-      const phase = visible.trim() ? "Answering" : parsed.think ? "Thinking" : null;
+      const phase = writingCode ? "Writing code" : visible.trim() ? "Answering" : parsed.think ? "Thinking" : null;
       if(streaming && phase && state.chatPhase!==phase){
         state.chatPhase=phase;
         if(streamInd)streamInd.textContent=phase;
@@ -970,7 +1090,7 @@
       if (follow) sc.scrollTop = sc.scrollHeight;
     };
     const paint = now => {
-      if (now - lastPaint < (rawAccum.length>16000 ? 80 : 32)) {
+      if (now - lastPaint < (codePending || rawAccum.length>16000 ? 64 : 16)) {
         frame = requestAnimationFrame(paint);
         return;
       }
@@ -979,7 +1099,15 @@
       flushDom(true);
     };
     const scheduleFlush = () => {
-      if (!frame && !document.hidden) frame = requestAnimationFrame(paint);
+      // Paint the first delta immediately. Electron can suspend animation frames
+      // while a view is occluded even though its stream is still delivering data.
+      const now=performance.now();
+      if(now-lastPaint >= (codePending || rawAccum.length>16000 ? 64 : 16)){
+        if(frame)cancelAnimationFrame(frame);
+        frame=0;
+        lastPaint=now;
+        flushDom(true);
+      }else if(!frame && !document.hidden)frame=requestAnimationFrame(paint);
     };
 
     const headers = { "Content-Type": "application/json" };
@@ -997,99 +1125,141 @@
       payload.messages = await Promise.all(apiMessages.map(async m => ({
         role:m.role, content:await attachments.content(m)
       })));
-      const resp = await fetch(`${baseUrl}/chat/completions`, {
-        method: "POST",
-        ...(withFiles ? {redirect:"error"} : {}),
-        headers,
-        body: JSON.stringify(payload),
-        signal: state.abortCtrl.signal,
-      });
+      run?.prepare(payload);
+      if(localNative && run)payload.stream_options.wizza_progress=true;
+      while (true) {
+        usage = null;
+        let finishReason = null;
+        const resp = await fetch(`${baseUrl}/chat/completions`, {
+          method: "POST",
+          ...(withFiles ? {redirect:"error"} : {}),
+          headers,
+          body: JSON.stringify(payload),
+          signal: state.abortCtrl.signal,
+        });
 
-      if (withFiles && streamInd) streamInd.textContent = "Generating";
-      if (!resp.ok) {
-        const errText = await resp.text();
-        if (withFiles) {
-          let message;
-          try { message = JSON.parse(errText).error?.message; } catch {}
-          throw Object.assign(Error(message || "Cannot read attachments."), {attachment:true});
+        if (withFiles && streamInd) streamInd.textContent = "Generating";
+        if (!resp.ok) {
+          const errText = await resp.text();
+          if (withFiles) {
+            let message;
+            try { message = JSON.parse(errText).error?.message; } catch {}
+            throw Object.assign(Error(message || "Cannot read attachments."), {attachment:true});
+          }
+          throw new Error(`HTTP ${resp.status}: ${errText.slice(0, 320)}`);
         }
-        throw new Error(`HTTP ${resp.status}: ${errText.slice(0, 320)}`);
-      }
 
-      const reader = resp.body.getReader();
-      const decoder = new TextDecoder("utf-8");
-      let sseBuffer = "";
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+        let sseBuffer = "";
 
-      events: while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        sseBuffer += decoder.decode(value, { stream: true });
+        events: while (true) {
+          const { value, done } = await reader.read();
+          if (done && !sseBuffer.trim()) break;
+          sseBuffer += done ? decoder.decode() + "\n" : decoder.decode(value, { stream: true });
 
-        let nlIdx;
-        while ((nlIdx = sseBuffer.indexOf("\n")) !== -1) {
-          const line = sseBuffer.slice(0, nlIdx).trim();
-          sseBuffer = sseBuffer.slice(nlIdx + 1);
+          let nlIdx;
+          while ((nlIdx = sseBuffer.indexOf("\n")) !== -1) {
+            const line = sseBuffer.slice(0, nlIdx).trim();
+            sseBuffer = sseBuffer.slice(nlIdx + 1);
 
-          if (!line.startsWith("data:")) continue;
-          const dataStr = line.slice(5).trim();
-          if (!dataStr) continue;
-          if (dataStr === "[DONE]") {
-            void reader.cancel().catch(() => {});
-            break events;
-          }
-
-          let pkt;
-          try {
-            pkt = JSON.parse(dataStr);
-          } catch (_) {
-            continue;
-          }
-
-          if (pkt.error) throw new Error(pkt.error.message || "Stream failed");
-          if (pkt.usage) {
-            usage = pkt.usage;
-          }
-
-          const ch = (pkt.choices && pkt.choices[0]) || null;
-          if (!ch) continue;
-          if (ch.finish_reason === "length") outcome = "limit";
-          const delta = ch.delta || ch.message || {};
-          const dReason = delta.reasoning_content || delta.reasoning || "";
-          const dContent = delta.content || "";
-
-          if (dReason || dContent) {
-            const now = performance.now();
-            if (!tFirstToken) tFirstToken = now;
-            tLastToken = now;
-
-            if (dReason) {
-              startedThinking ??= now;
-              reasonAccum += dReason;
+            if (!line.startsWith("data:")) continue;
+            const dataStr = line.slice(5).trim();
+            if (!dataStr) continue;
+            if (dataStr === "[DONE]") {
+              void reader.cancel().catch(() => {});
+              break events;
             }
-            if (dContent) {
-              const offset = rawAccum.length;
-              rawAccum += dContent;
-              // A tag can span multiple SSE events.
-              if (rawAccum.indexOf("<think>", Math.max(0,offset-6)) >= 0) {
+
+            let pkt;
+            try {
+              pkt = JSON.parse(dataStr);
+            } catch (_) {
+              continue;
+            }
+
+            if (pkt.error) throw new Error(pkt.error.message || "Stream failed");
+            if (pkt.usage) {
+              usage = pkt.usage;
+            }
+
+            const ch = (pkt.choices && pkt.choices[0]) || null;
+            if (!ch) continue;
+            if (ch.finish_reason) finishReason = ch.finish_reason;
+            if (ch.finish_reason === "length") outcome = "limit";
+            const delta = ch.delta || ch.message || {};
+            if(run && (delta.tool_calls || delta.wizza_tool_delta)){
+              if(delta.wizza_tool_delta)run.previewDelta(delta.wizza_tool_delta);
+              if(delta.tool_calls)run.collect(delta.tool_calls);
+              codePending=true;
+              tFirstToken ??= performance.now();
+              scheduleFlush();
+            }
+            const dReason = delta.reasoning_content || delta.reasoning || "";
+            const dContent = delta.content || "";
+
+            if (dReason || dContent) {
+              const now = performance.now();
+              if (!tFirstToken) tFirstToken = now;
+              tLastToken = now;
+
+              if (dReason) {
                 startedThinking ??= now;
-                inlineThinking = true;
+                reasonAccum += dReason;
               }
-              if (inlineThinking && rawAccum.indexOf("</think>", Math.max(0,offset-7)) >= 0) {
-                inlineThinking = false;
-                endedThinking ??= now;
-              } else if (!inlineThinking && startedThinking !== null && dContent.trim()) {
-                endedThinking ??= now;
+              if (dContent) {
+                const offset = rawAccum.length;
+                rawAccum += dContent;
+                // A tag can span multiple SSE events.
+                if (rawAccum.indexOf("<think>", Math.max(0,offset-6)) >= 0) {
+                  startedThinking ??= now;
+                  inlineThinking = true;
+                }
+                if (inlineThinking && rawAccum.indexOf("</think>", Math.max(0,offset-7)) >= 0) {
+                  inlineThinking = false;
+                  endedThinking ??= now;
+                } else if (!inlineThinking && startedThinking !== null && dContent.trim()) {
+                  endedThinking ??= now;
+                }
               }
+              run?.phase(dContent && !inlineThinking ? "Answering" : "Thinking");
+              scheduleFlush();
             }
-            scheduleFlush();
           }
         }
+        state.abortCtrl.signal.throwIfAborted();
+        writingCode=codePending=false;
+        window.wizzaUI?.liveCode?.(asstMsg,null);
+        if (!run || !await run.advance(payload, usage, finishReason, splitThinkAndAnswer(rawAccum, reasonAccum))) {
+          if (run?.summary()) {
+            rawAccum = run.summary();
+            reasonAccum = "";
+            outcome = "incomplete";
+          }
+          break;
+        }
+        // Tool rounds are kept in Activity. Start the next answer in the same card.
+        cancelAnimationFrame(frame);
+        frame = 0;
+        rawAccum = reasonAccum = "";
+        lastPaint = -Infinity;
+        renderedReasoning = trace = null;
+        startedThinking = endedThinking = null;
+        inlineThinking = false;
+        thinkSlot.replaceChildren();
+        renderLive("", true);
+        asstMsg.content = asstMsg.think = "";
+        state.chatPhase = "Pending";
+        if (streamInd) streamInd.textContent = "Generating";
+        saveState();
       }
     } catch (err) {
       outcome = err.name === "AbortError" ? "stopped" : "error";
       if (inlineThinking) rawAccum += "</think>";
       if (err.attachment || (err.message && err.message.includes("Attachment unavailable"))) {
         rawAccum += "**Attachment error** " + err.message;
+      } else if (err.harness) {
+        rawAccum += "\n\n**Agent stopped** " + err.message;
       } else if (err.name !== "AbortError") {
         rawAccum += `\n\n**Connection Error:** \`${err.message}\`\nVerify OpenAI Base URL (\`${baseUrl}\`) is reachable.`;
       }
@@ -1112,16 +1282,18 @@
       
 
       cancelAnimationFrame(frame);
+      window.wizzaUI?.liveCode?.(asstMsg,null);
       flushDom(false);
-      const count = usage?.completion_tokens;
+      const count = run?.totals.output || usage?.completion_tokens;
       const duration = tLastToken - tFirstToken;
       // Buffered deltas can all arrive within one browser task. No reliable rate then.
-      const speed = count > 1 && duration >= 4 ? ((count - 1) * 1000 / duration).toFixed(1) : null;
+      const speed = run?.speed() ?? (!run && count > 1 && duration >= 4 ? ((count - 1) * 1000 / duration).toFixed(1) : null);
       asstMsg.metrics = {
         totalMs: Math.round(finishedAt - tStart),
         thinkMs: startedThinking === null ? null : Math.round(endedThinking - startedThinking),
         status: outcome,
         tps: speed,
+        answerTps: run?.totals.rounds>1 && outcome==='complete' ? run.totals.answerTps : undefined,
         ttftMs: tFirstToken ? Math.round(tFirstToken - tStart) : null,
         tokens: count || null,
       };
@@ -1129,6 +1301,7 @@
       metricsSlot.innerHTML = buildMetricsHtml(asstMsg.metrics);
       $("liveSpeedReadout").textContent = speed ? speed + " tok/s" : "";
       sess.updatedAt = Date.now();
+      run?.finish(outcome);
       saveState();
       if (localNative) void pollTelemetry();
     }
@@ -1218,6 +1391,15 @@
     return tokens > 0 ? 1000 * tokens / row.prompt_ms : null;
   }
 
+  function usedContext(data,current) {
+    const used=data?.hypercore?.context_used;
+    const output=current?.generated ?? current?.output_tokens ?? 0;
+    const prompt=current?.prompt_total ?? current?.prompt_tokens ?? 0;
+    if(current?.state==="reading")return used ?? current.prompt_read ?? 0;
+    // model_state is sampled after the native counters, so it can be a window ahead.
+    if(current?.state==="generating")return Math.max(used ?? 0,prompt+output);
+    return used ?? prompt+output;
+  }
   function paintChatState(data) {
     const live=data?.model_state || {};
     const local=isLocalWizzaBase(state.settings.baseUrl);
@@ -1233,7 +1415,7 @@
        ({thinking:"Thinking",answering:"Answering",tool:"Tool call"}[live.phase] || "Generating") :
        idle ? (live.queued ? "Queued" : "Idle") : data.status==="loading" ? "Loading" : live.state ? "Unloaded" : "Syncing";
     if(!local) phase=state.isStreaming ? "Generating" : providerName(state.settings.baseUrl);
-    const streamingContent=state.isStreaming && ["Thinking","Answering"].includes(state.chatPhase);
+    const streamingContent=state.isStreaming && ["Thinking","Answering","Writing code"].includes(state.chatPhase);
     if(streamingContent || (state.isStreaming && !active && state.chatPhase)) phase=state.chatPhase;
     const busy=state.isStreaming || (local && active);
     const rate=reading && !streamingContent ? live.prefill_tok_s_mean : live.tok_s;
@@ -1248,7 +1430,7 @@
     $("openPerformance").hidden=!local;
     if($("stateStats").hidden)return;
     const output=ref?.generated ?? ref?.output_tokens ?? 0;
-    const used=data?.hypercore?.context_used ?? ((ref?.prompt_total || ref?.prompt_tokens || 0)+output);
+    const used=usedContext(data,ref);
     const limit=data?.max_context;
     set("stateContext",fmt(used)+" / "+fmt(limit));
     $("stateFill").style.width=(limit?Math.min(100,used*100/limit):0)+"%";
@@ -1270,10 +1452,10 @@
       (validPct(cpu) && sys.cpu_threads > 0 ? " (" + sys.cpu_threads + "T)" : "");
     updateSegmentedBar("barCpu", validPct(cpu) ? cpu : 0);
 
-    // Native counters are published at request completion. Never mix them with legacy totals.
+    // Live native counters are request-scoped, even if the previous summary is still present.
     const last = hc.last_draft_offered != null || hc.last_draft_accept_pct != null;
-    const native = hc.native_nemo === true;
-    const direct = native && !hc.draft_enabled;
+    const native = !!(hc.native_nemo || hc.native_qwen4 || hc.native_muse);
+    const direct = native && hc.draft_enabled === false;
     const offered = native ? hc.draft_offered : last ? hc.last_draft_offered : hc.total_drafts_offered;
     const accepted = native ? hc.draft_accepted : last ? hc.last_draft_accepted : hc.total_drafts_accepted;
     const reported = native ? null : last ? hc.last_draft_accept_pct : hc.total_draft_accept_pct ?? hc.draft_accept_pct;
@@ -1281,8 +1463,9 @@
       Number.isInteger(accepted) && accepted >= 0 && accepted <= offered;
     const rate = counts ? (validPct(reported) ? reported : 100 * accepted / offered)
       : offered == null && validPct(reported) ? reported : null;
-    const scope = native && ["reading","generating"].includes(data?.model_state?.state) ? "Current request" : last ? "Last request" : "Since load";
-    const detail = direct ? "Direct generation · no draft model" : offered === 0 ? (hc.requests_total === 0 ? "No completed requests" : "No drafts offered")
+    const busy = native && ["reading","generating"].includes(data?.model_state?.state);
+    const scope = busy ? "Current request" : last ? "Last request" : "Since load";
+    const detail = direct ? "Direct generation · no draft model" : busy && !counts ? "Waiting for draft verification" : offered === 0 ? (hc.requests_total === 0 ? "No completed requests" : "No drafts offered")
       : validPct(rate) ? scope : "Unavailable";
     $("xrDraftPct").textContent = $("hudDraftText").textContent = direct ? "Off · Direct" : native && !counts ? "Waiting" : percent(rate);
     const source = hc.dflash2_loaded != null ? hc.drafter : "";
@@ -1401,7 +1584,9 @@
   let timer, inFlight;
   function queuePoll() {
     clearTimeout(timer);
+    const live = state.isStreaming || ["reading","generating"].includes(state.telemetry?.model_state?.state);
     if (!document.hidden) timer = setTimeout(pollTelemetry,
+      live && ($("telemetryRail").open || state.activeView === "xray") ? 250 :
       state.activeView === "xray" || (state.activeView==="chat" && (state.isStreaming || $("chatModelState").matches(":popover-open"))) ? 500 :
         state.activeView==="chat" || $("telemetryRail").open ? 1200 : 6000);
   }
@@ -1435,10 +1620,10 @@
     const limit = state.telemetry?.max_context;
     const input = $("rngMaxTok");
     input.placeholder = local
-      ? (limit > 0 ? "Auto · " + Math.floor(limit / 2).toLocaleString("en-US") : "Auto")
+      ? "Auto"
       : "Provider default";
     input.title = local
-      ? "Leave blank for half the context window. Available space depends on prompt length."
+      ? "Leave blank to use the remaining context after the prompt."
       : "Leave blank to use the provider default.";
   }
 
@@ -1515,10 +1700,12 @@
     updateSegmentedBar("barGpu", gpuUtil, 90);
 
     const num = n => Number(n).toLocaleString("en-US");
-    const hitPct = hc.expert_hit_rate_pct || 0;
-    const hitMeasured = hc.native_nemo ? hc.expert_cache_lookups > 0 : hitPct > 0;
+    const lookups = hc.expert_cache_lookups;
+    const counted = Number.isFinite(lookups) && Number.isFinite(hc.expert_cache_hits);
+    const hitMeasured = counted ? lookups > 0 : hc.expert_hit_rate_pct > 0;
+    const hitPct = counted ? (lookups > 0 ? 100 * hc.expert_cache_hits / lookups : 0) : hc.expert_hit_rate_pct || 0;
     if ($("hudHitText")) {
-      $("hudHitText").textContent = hitMeasured ? hitPct.toFixed(1)+"%" : hc.native_nemo ? "Waiting" : "READY";
+      $("hudHitText").textContent = hitMeasured ? hitPct.toFixed(1)+"%" : hc.native_nemo || hc.native_qwen4 ? "Waiting" : hc.native_muse ? "—" : "READY";
       $("hudHitText").title = hc.expert_cache_lookups ? num(hc.expert_cache_hits)+" hits / "+num(hc.expert_cache_lookups)+" lookups" : "";
     }
     updateSegmentedBar("barHit", hitPct, 101);
@@ -1530,8 +1717,7 @@
 
     const modelState = data.model_state || {};
     const current = ["reading", "generating"].includes(modelState.state) ? modelState : modelState.requests?.[0];
-    const inputTokens = current?.prompt_total ?? current?.prompt_tokens ?? 0;
-    const usedTokens = hc.context_used ?? (inputTokens + (current?.generated ?? current?.output_tokens ?? 0));
+    const usedTokens = usedContext(data,current);
     const capacity = data.max_context || hc.kv_cells_max;
     if ($("hudKvText")) {
       $("hudKvText").textContent = capacity ? num(usedTokens)+" / "+num(capacity) : "—";
@@ -1552,19 +1738,15 @@
     if ($("xrHitPct")) $("xrHitPct").textContent = hitMeasured ? hitPct.toFixed(1) : "--";
     if ($("xrSlots")) $("xrSlots").textContent = (hc.expert_slots_active || 0).toLocaleString();
     if ($("xrCacheGib")) $("xrCacheGib").textContent = (hc.expert_cache_gib || 0).toFixed(2);
-    if ($("xrKernelLine") && hc.prompt_kernels_line) {
-      $("xrKernelLine").textContent = hc.prompt_kernels_line;
+    const dense = !!hc.native_muse && Number.isInteger(hc.resident_layers) && !!hc.layer_types?.length;
+    $("xrExpertStats").hidden=dense;
+    $("xrDenseStats").hidden=!dense;
+    if(dense){
+      $("xrResident").textContent=hc.resident_layers+" / "+hc.layer_types.length;
+      $("xrSpill").textContent=hc.spilled_layers ? hc.spilled_layers+" spilled to host" : "All layers on GPU";
     }
-
-    // Console tail
-    const logEl = $("xrayLogConsole");
-    if (logEl && Array.isArray(hc.recent_logs) && hc.recent_logs.length) {
-      const atBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 40;
-      const nextLog = hc.recent_logs.join("\n");
-      if (logEl.textContent !== nextLog) logEl.textContent = nextLog;
-      if (atBottom) logEl.scrollTop = logEl.scrollHeight;
-    }
-
+    renderLayers(hc);
+    renderEngineLog(hc,data.model);
   }
 
   // Reuse the actual column names when rows stack on a small screen.
@@ -1601,7 +1783,7 @@
     show("aboutRam", gib(t?.system?.ram_total_gib || tune.ram_total_gib || hw.ram_total_gib));
     const model = (local && (t?.model || pc?.live || pc?.model?.ident)) || state.settings.model.trim() || WIZZA_ID;
     show("aboutModel", local ? (pc?.live && pc.live !== pc.model?.ident ? localModelTitle(model) : pc?.title || localModelTitle(model)) : model);
-    const engine = pc?.model?.backend === "hypercore" ? "HyperCore" : pc?.model ? "llama.cpp" : "Wizza";
+    const engine = pc?.model?.backend === "hypercore" ? "HyperCore" : pc?.model?.backend === "muse_native" ? "Muse Native v2" : "Wizza";
     show("aboutEngine", local ? (t?.engine?.split(" (")[0] || engine + " · " + (pc?.status || "Offline")) : providerName(base));
     const ctx = t?.hypercore?.kv_cells_active || t?.max_context;
     const tokens = n => Number(n).toLocaleString("en-US");
@@ -1734,7 +1916,7 @@
     }
     const lines = [
       `# ${sess.title}`,
-      `> Exported from **Wizza Engine v2.5.19 (HyperCore)** • Model: \`${state.settings.model}\` • Endpoint: \`${normalizeBaseUrl(state.settings.baseUrl)}\``,
+      `> Exported from **Wizza Engine v2.5.20 (HyperCore)** • Model: \`${state.settings.model}\` • Endpoint: \`${normalizeBaseUrl(state.settings.baseUrl)}\``,
       "",
     ];
     sess.messages.forEach((m) => {
@@ -1743,6 +1925,10 @@
         lines.push("<details><summary>Reasoning Trace</summary>\n\n" + m.think + "\n\n</details>\n");
       }
       lines.push(m.content || "");
+      for (const file of m.run?.files || []) {
+        const fence = "`".repeat(Math.max(3, ...(file.content.match(/`+/g) || []).map(s => s.length + 1)));
+        lines.push("", "### " + file.name, fence + file.name.split(".").pop(), file.content, fence);
+      }
       if (Number.isFinite(m.metrics?.totalMs)) {
         const thought = m.think ? thoughtLabel(m.metrics.thinkMs) + " · " : "";
         lines.push("*" + thought + totalLabel(m.metrics) + "*");
@@ -1811,8 +1997,11 @@
       updateOutputHint();
       $("cfgSeed").value = state.settings.seed;
       syncNativeControl();
-      $("samplingInfo").textContent = state.settings.temp === 0
+      const source = samplingSource(state.settings, local);
+      window.wizzaUI?.refreshSamplingFields?.(source);
+      $("samplingInfo").textContent = source.temp === 0
         ? "Greedy decoding · Top P and Top K are off."
+        : source !== state.settings ? source.label + (source.edited ? " · Custom" : " · Model defaults")
         : nativeThinking(state.settings, local) ? "Auto uses 1.0 temperature, 0.95 top P and 20 top K."
         : local ? "Auto follows the engine preset for each parameter."
         : "Top K is only available on local Wizza. Other controls depend on the provider.";
@@ -1829,6 +2018,7 @@
       refreshEndpointUiAndSnippets();
     };
 
+    if (window.wizzaUI) window.wizzaUI.syncSampling = syncSettingsToDom;
     initPickers(syncSettingsToDom);
     syncSettingsToDom();
 
@@ -1863,9 +2053,10 @@
 
     for (const [id, , field] of samplingFields) {
       $(id).addEventListener("input", (e) => {
-        const s = state.settings;
+        const s = samplingSource(state.settings, isLocalWizzaBase(state.settings.baseUrl));
         s[field] = Number(e.target.value);
-        saveSoon();
+        if (s !== state.settings) s.edited = true;
+        else saveSoon();
         syncSettingsToDom();
       });
     }
@@ -1875,7 +2066,7 @@
         button.onclick = () => {
           const step = Number(button.dataset.step);
           const context = isLocalWizzaBase(state.settings.baseUrl) && state.telemetry?.max_context;
-          const auto = field === "maxTokens" && context ? Math.floor(context / 2) : 0;
+          const auto = field === "maxTokens" && context ? context : 0;
           const current = input.valueAsNumber;
           const next = (Number.isFinite(current) ? current : auto) + step;
           if (input.max && next > Number(input.max)) return;
@@ -1904,6 +2095,10 @@
     });
 
     $("btnResetSampling").addEventListener("click", () => {
+      if (samplingSource(state.settings, isLocalWizzaBase(state.settings.baseUrl)) !== state.settings) {
+        window.wizzaUI.resetModelSampling();
+        return;
+      }
       Object.assign(state.settings, automatic);
       saveSoon();
       syncSettingsToDom();
@@ -2023,6 +2218,7 @@
   document.addEventListener("DOMContentLoaded", () => {
 
     initLayerMatrix();
+    initEngineLog();
     loadState();
     attachments = window.wizzaAttachments({
       $, session:getActiveSession, local:() => isLocalWizzaBase(state.settings.baseUrl),

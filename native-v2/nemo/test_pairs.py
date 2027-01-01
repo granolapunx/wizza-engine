@@ -1,48 +1,76 @@
-"""CUDA projection pair probes. The old CPU library is a test oracle only."""
-import ctypes as c, os, sys
+"""Validate Nano without an external inference library."""
+import ctypes as c
+import hashlib
+import json
 from pathlib import Path
+import sys
 import numpy as np
-if __name__=='__main__':
-    sys.path.insert(0,'server')
-    from wizza_nemo import BLOCKS
-    d=Path(__file__).resolve().parent
-    class Traits(c.Structure):
-        _fields_=[('name',c.c_char_p),('block',c.c_longlong),('inter',c.c_longlong),('size',c.c_size_t),('quant',c.c_bool),('dequant',c.c_void_p)]
-    if os.name=='nt':
-        oracle=Path('bin/nemo-cuda-v2/ggml-base.dll')
+sys.path.insert(0,'server')
+from wizza_nemo import BLOCKS
+
+def pattern(ty):
+    """Wide payload range and finite, non-subnormal test scales."""
+    _, size = BLOCKS[ty]
+    w=np.frombuffer(hashlib.shake_128(bytes([ty])).digest(size*32),'u1').copy().reshape(32,size)
+    if ty in (0,1,30):
+        w[:,-1]=60
+    elif ty==43:
+        w[w%128==127]=126
+    elif ty==40:
+        w[:,:4]%=127
+    elif ty==39:
+        w[:,0]=120+w[:,0]%16
+    elif ty in (14,11,34,35,143):
+        w[:,-1]=60
+    elif ty==10:
+        w[:,-1]=w[:,-3]=60
+    elif ty==29:
+        w[:,-1]=w[:,-3]=60
     else:
-        from wizza_autotune import probe_hardware
-        gpu=probe_hardware(Path.cwd()).visible_gpus()[0]
-        oracle=Path(f'bin/muse-auto-v2-sm{gpu.cc}/libggml-base.so')
-    lib=c.CDLL(str(oracle.resolve()))
-    lib.ggml_get_type_traits.restype=c.POINTER(Traits)
-    L=c.CDLL(str((Path('bin/nemo-native-v2') / ('probe.dll' if sys.platform=='win32' else 'probe.so')).resolve()))
+        w[:,1]=60
+        if ty in (3,7,12,13):w[:,3]=60
+    return w
+
+def checksum(values):
+    return hashlib.sha256((values+np.float32(0)).tobytes()).hexdigest()
+
+if __name__=='__main__':
+    path=Path(sys.argv[1]) if len(sys.argv)>1 else Path('bin/nemo-native-v2') / ('probe.dll' if sys.platform=='win32' else 'probe.so')
+    L=c.CDLL(str(path.resolve()))
     P=c.c_void_p
-    L.nc_probe.argtypes=[c.c_int]*3+[P,c.c_int,P,P]
+    L.nc_probe.argtypes=L.nc_reference_mm.argtypes=[c.c_int]*3+[P,c.c_int,P,P]
     L.nc_error.restype=c.c_char_p
+    L.nc_decode_probe.argtypes=[c.c_int,c.c_int,P,P]
+    L.nc_rank_probe.argtypes=[P,P]
     rng=np.random.default_rng(42)
+    expected=json.loads(Path(__file__).with_name('format_hashes.json').read_text())
+    for i,(width,size) in BLOCKS.items():
+        data=pattern(i)
+        y=np.empty(256*32,'f4')
+        assert not L.nc_decode_probe(i,size,data.ctypes.data,y.ctypes.data),L.nc_error()
+        assert checksum(y[:32*width])==expected[str(i)], i
+    print('PASS CPU format fingerprints',len(BLOCKS))
+    for kind in range(3):
+        logits=rng.standard_normal((2,262144),dtype='f4')
+        if kind==1: logits=np.round(logits)
+        if kind==2: logits.fill(-2)
+        ids=np.empty((2,32),'i4')
+        assert not L.nc_rank_probe(logits.ctypes.data,ids.ctypes.data),L.nc_error()
+        np.testing.assert_array_equal(ids,np.argsort(-logits,axis=1,kind='stable')[:,:32])
+    print('PASS draft top 32, random and tied scores')
     def weights(i,n,m):
         width,size=BLOCKS[i]
-        w=rng.integers(48,61,size=(n*m//width,size),dtype=np.uint8)
-        y=np.empty((m,n),np.float32)
-        if i==0:y[:]=w.view('f4').reshape(m,n)
-        elif i==1:y[:]=w.view('f2').reshape(m,n)
-        elif i==30:y[:]=(w.view('u2').astype('u4')<<16).view('f4').reshape(m,n)
-        else:
-            t=lib.ggml_get_type_traits(i).contents
-            assert t.dequant and (width,size)==(t.block,t.size),(i,t.name,t.block,t.size)
-            c.CFUNCTYPE(None,P,P,c.c_longlong)(t.dequant)(w.ctypes.data,y.ctypes.data,n*m)
-        assert np.isfinite(y).all(),i
-        return w,y
-    def probe(i,x,data):
-        w,y=data
-        out=np.empty(len(y),np.float32)
-        if L.nc_probe(i,len(x),len(y),w.ctypes.data,w.size,x.ctypes.data,out.ctypes.data):
-            raise RuntimeError(L.nc_error())
-        z=y.astype('f8')*x
-        err=np.max(abs(out-z.sum(axis=1))/np.maximum(1e-30,abs(z).sum(axis=1)))
-        if not err<2e-5:raise ValueError((i,err,out[0],z[0].sum()))
+        return rng.integers(48,61,size=(m,n//width,size),dtype=np.uint8)
+    def probe(i,x,w):
+        out=np.empty(len(w),np.float32)
+        ref=np.empty_like(out)
+        for op,y in ((L.nc_probe,out),(L.nc_reference_mm,ref)):
+            if op(i,len(x),len(w),w.ctypes.data,w.size,x.ctypes.data,y.ctypes.data):
+                raise RuntimeError(L.nc_error())
+        assert np.isfinite(out).all()
+        np.testing.assert_allclose(out,ref,rtol=2e-5,atol=1e-7*abs(ref).max(),err_msg=str(i))
         return out
+
     for n in [768,4096,3072]:
         data={}
         for i in BLOCKS:

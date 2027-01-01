@@ -7,6 +7,9 @@ import time
 from collections import deque
 from pathlib import Path
 from wizza_engine import EngineError
+from wizza_native_display import event, record_request, request_start, tune_summary
+from wizza_model_logger import get_model_logger
+from wizza_native_runtime import format_observer_telemetry, short_sha256
 from nemo_tune import select
 
 
@@ -22,29 +25,59 @@ class NativeNemo:
         self.history=deque(maxlen=40)
         self.last_done={}
         self.data={}
+        self.logger=get_model_logger('nemo',log_dir=Path(log_path).parent if log_path else (self.cwd/'logs'))
 
     def start(self,ready_timeout_s=300):
         with self.lock:
             if self.loaded:return
-            self.decoder,self.tuning=select(self.cfg,self.max_context)
+            import os
+            saved_env={}
+            for k,v in (self.cfg.get('env') or {}).items():
+                if k not in os.environ:
+                    saved_env[k]=os.environ.get(k)
+                    os.environ[k]=str(v)
+            try:
+                self.decoder,self.tuning=select(self.cfg,self.max_context)
+            finally:
+                for k,old in saved_env.items():
+                    if old is None: os.environ.pop(k,None)
+                    else: os.environ[k]=old
             self.cfg['nemo_draft']=self.decoder.draft
-            self.cfg['drafter_label']='DFlash2 · adaptive' if self.decoder.draft else 'Target only'
-            print('[nemo-tune]',self.cfg['drafter_label'],self.tuning,flush=True)
+            self.cfg['drafter_label']='Target only'
+            if self.decoder.draft:
+                suffix=' adaptive' if self.decoder.confidence or (self.decoder.adaptive and self.decoder.window<=3) else ''
+                self.cfg['drafter_label']=f'DFlash2 · window {self.decoder.window}{suffix}'
+            tune_summary(self.cfg['drafter_label'], self.tuning)
+            self.logger.info("tune_selected", **self.tuning)
             cache=self.decoder.lib.nc_cache(self.decoder.p)/2**30
             dec=self.decoder
-            self.data=dict(expert_cache_gib=cache,expert_slots_active=dec.slots,expert_slots_total=28*512,
+            self._target_sha16=short_sha256(Path(self.cfg['nemo_target'])) if self.cfg.get('nemo_target') else ''
+            _draft_p=self.cfg.get('nemo_draft')
+            self._draft_sha16=short_sha256(Path(_draft_p)) if (_draft_p and _draft_p!='pack' and Path(_draft_p).is_file()) else None
+            self.data=dict(layer_types=dec.layer_types,moe_layers=dec.moe_layers,nano_runtime="wizza-nano-1", uses_llamacpp=False, expert_cache_gib=cache,expert_slots_active=dec.slots,expert_slots_total=len(dec.moe_layers)*512,
+                           pinned_target_bytes=dec.pinned_bytes, file_expert_bytes=dec.file_bytes,
+                           file_expert_layers=dec.file_layers,
+                           file_readers=dec.io_readers, cpu_expert_workers=dec.cpu_workers, expert_layout_profiled=bool(any(dec.priority)),
                            cpu_sample_workers_max=dec.worker_count, gpu_wait_policy=dec.wait_policy,
                            native_nemo=True, nemo_tuning=self.tuning, draft_enabled=bool(dec.draft),
-                           prefill_batch_size=dec.width, verification_batch_size=dec.width if dec.draft else 0,
+                           prefill_batch_size=getattr(dec,'prefill_max',dec.width), verification_batch_size=getattr(dec,'verify_max',dec.width) if dec.draft else 0,
                            kv_cells_active=self.max_context,kv_cells_max=self.max_context,
                            kv_gib=10240*self.max_context/2**30,drafter=self.cfg['drafter_label'],
-                           prompt_kernels_line=f'HyperCore v2 · CUDA graphs · FP16 KV · prefill {dec.width}')
+                           prompt_kernels_line=f'Wizza Nano CUDA v2 · FP16 KV · {len(dec.moe_layers)} MoE layers · prefill {getattr(dec,"prefill_max",dec.width)}')
+            event("CACHE", f"{dec.slots:,} fixed + {dec.spare_slots:,} temporary GPU slots · {cache:.2f} GiB fixed")
+            event("READY", f"NemoChonk Nano · {len(dec.layer_types)} layers · {len(dec.moe_layers)} MoE · {self.cfg['drafter_label']}")
             self.loaded=True
             self.live.update(state='idle',phase=None)
+            self.logger.info('bridge_started',backend='wizza-nano-1',
+                             target=Path(self.cfg['nemo_target']).name if self.cfg.get('nemo_target') else '',
+                             target_sha16=self._target_sha16,draft_active=bool(dec.draft),
+                             expert_slots=dec.slots,expert_cache_gib=round(cache,3),
+                             context_allocated=self.max_context)
 
     def stop(self):
         with self.lock:
             if self.loaded:
+                self.logger.info('bridge_stopping',requests_total=self.live.get('gen',0))
                 self.decoder.close()
                 self.loaded=False
                 self.live.update(state='offline')
@@ -66,13 +99,25 @@ class NativeNemo:
                         expert_slots_fixed=d.slots,expert_slots_extra=d.spare_slots,
                         expert_slots_active=d.slots+d.spare_slots,
                         expert_spare_mib=round(d.spare_bytes/2**20,2),
-                        expert_cache_hits=hits,expert_cache_lookups=reads,
+                        cpu_expert_count=d.cpu_count,expert_cache_hits=hits,expert_cache_lookups=reads,
                         expert_hit_rate_pct=100*hits/reads if reads else 0.,
                         prefill_batches=d.prefill_batches,verification_batches=d.verify_batches,
                         draft_accepted=accepted,draft_offered=offered,
                         draft_window=d.current_window if d.draft else 0,
-                        draft_scalar_steps=d.windows[0],
-                        draft_window_histogram=d.windows[1:] if d.draft else [])
+                        draft_scalar_steps=d.windows[0]+d.draft_paused,
+                        draft_paused_steps=d.draft_paused,
+                        draft_window_histogram=d.windows[1:] if d.draft else [],
+                        observer=format_observer_telemetry(
+                            backend="wizza-nano-1", abi_version=1,
+                            target_sha16=getattr(self,'_target_sha16',''),
+                            draft_sha16=getattr(self,'_draft_sha16',None),
+                            requested_context=self.max_context, allocated_context=self.max_context,
+                            used_context=min(self.max_context,d.prefilled+self.live.get('generated',0)),
+                            draft_requested=bool(self.cfg.get('nemo_draft')), draft_active=bool(d.draft),
+                            verify_rows=getattr(d,'verify_max',d.width) if d.draft else 0,
+                            prefix_reused=getattr(d,'reused',0),
+                            transport="local", nvlink_confirmed=None,
+                        ))
         return data
 
     def chat_stream(self,messages,*,max_tokens,sampling,tools=None,reasoning_effort=None,
@@ -105,6 +150,7 @@ class NativeNemo:
         self.live.update(state='generating',phase='prefill',gen=gid,prompt_total=n,prompt_read=n,
                          prompt_tokens=n,max_tokens=min(limit or self.max_context,self.max_context-n),
                          reused=0,generated=0,elapsed_s=0,tok_s=None)
+        request_start(self.live, enabled)
         yield 'meta',dict(prompt_tokens=n,thinking_on=enabled)
         start=time.perf_counter()
         utf8=codecs.getincrementaldecoder('utf8')('replace')
@@ -118,8 +164,8 @@ class NativeNemo:
         for tok in d.tokens(ids,params,limit if limit and limit>0 else None,cancel):
             count+=1
             elapsed=time.perf_counter()-start
-            self.live.update(phase='decode',generated=count,elapsed_s=elapsed,
-                             tok_s=(count-1)/max(.001,elapsed-d.ttft))
+            self.live.update(phase='decode',generated=count,reused=d.reused,prompt_read=max(0,n-d.reused),
+                             elapsed_s=elapsed,tok_s=(count-1)/max(.001,elapsed-d.ttft))
             if tools and tok==9 and channel!='reasoning':
                 if pending:yield channel,pending
                 pending=''
@@ -166,17 +212,24 @@ class NativeNemo:
         elapsed=time.perf_counter()-start
         finish=finish or d.finish
         if calls and finish=='stop':finish='tool_calls'
-        rate=round(count/max(.001,elapsed-d.ttft),2)
-        pre=round(n/max(.001,d.ttft),2) if d.ttft else 0
+        rate=round(max(0,count-1)/max(.001,elapsed-d.ttft),2)
+        new_toks=max(1,n-d.reused)
+        pre=round(new_toks/max(.001,d.ttft),2) if d.ttft else 0
         rec=dict(time=time.strftime('%H:%M:%S'),gen=gid,finish=finish,prompt_total=n,prompt_tokens=n,
-                 prompt_read=n,reused=0,prompt_ms=round(d.ttft*1000,2),first_engine_token_s=d.ttft,
+                 prompt_read=n-d.reused,reused=d.reused,prompt_ms=round(d.ttft*1000,2),first_engine_token_s=d.ttft,
                  output_tokens=count,decode_tok_s=rate,duration_s=elapsed,reasoning_recoveries=0,
                  accepted=d.accepted,offered=d.offered,expert_cache_hits=d.hits,
                  expert_cache_lookups=d.lookups,prefill_batches=d.prefill_batches,verification_batches=d.verify_batches)
         self.last_done=rec
-        self.history.appendleft(rec)
+        record_request(self.data, self.history, rec, pre)
         self.data.update(last_decode_tok_s=rate,last_prefill_tok_s=pre,last_prompt_tokens=n,
-                         last_decode_tokens=count,last_reused_tokens=0,last_draft_accepted=d.accepted,
+                         last_decode_tokens=count,last_reused_tokens=d.reused,last_draft_accepted=d.accepted,
                          last_draft_offered=d.offered,last_draft_accept_pct=100*d.accepted/max(1,d.offered))
-        yield 'done',dict(finish_reason=finish,prompt_tokens=n,completion_tokens=count,cached_tokens=0,
+        self.logger.request_summary(gen=gid,finish=finish,prompt_tokens=n,reused_tokens=d.reused,
+                                    output_tokens=count,decode_tok_s=rate,prefill_tok_s=pre,
+                                    ttft_ms=d.ttft*1000.0,duration_s=elapsed,
+                                    draft_accepted=d.accepted,draft_offered=d.offered,
+                                    extra={'expert_cache_hits':d.hits,'expert_cache_lookups':d.lookups})
+        yield 'done',dict(finish_reason=finish,prompt_tokens=n,completion_tokens=count,cached_tokens=d.reused,
                           reasoning_tokens=reasoning,reasoning_recoveries=0,tool_calls=calls)
+

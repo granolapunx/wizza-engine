@@ -1,0 +1,251 @@
+﻿path,before_vs_backup,before_possible,current_possible,ninja_dependencies,current_vs_backup,action,direct_parents,included_by,sha256_lf_utf8
+runtime/src/core/arch_defaults.cpp,same text,hc,hc,flash_next|q4_lite|tests,differs,updated,0,-,c6b04c4cca9aa89466c46c5fbb3a48cce2ba884564c7cdebb5f2208fc0216ee4
+runtime/src/core/conversation_checked.hpp,same text,hc,hc,flash_next|q4_lite,same text,retained,2,runtime/src/core/conversation_snapshot.cpp|runtime/src/core/conversation_state.cpp,c1e0226db48b56cfe695415f572fb011a69c2dcafd29cbb276a9b13469f09e2b
+runtime/src/core/conversation_copy.hpp,same text,hc,hc,flash_next|q4_lite,same text,retained,2,runtime/src/core/conversation_snapshot.cpp|runtime/src/core/conversation_state.cpp,7664425406a0f19d7acf165a7b0a67fa86d5736eae3efb86c528c96707c480b3
+runtime/src/core/conversation_file.cpp,same text,hc,hc,flash_next|q4_lite,same without comments/space,updated,0,-,511142e34fb82690ba2b884851cd5b2ff6ef4870a3398b90ab2a77f4b865df09
+runtime/src/core/conversation_memory.cpp,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,58e188f32a8dbc88fbc1ed24f5e6606613672ad852d54cede9f08d103deb8dce
+runtime/src/core/conversation_snapshot.cpp,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,2fae9f8be38567d357899ac2c81fa596b9e2db5d508443574327f3fe81826df6
+runtime/src/core/conversation_state.cpp,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,cc10e070f652f80b89fa16c2f31436273af6f529e792ba91d20750036a23be33
+runtime/src/core/conversation_trace.hpp,same text,hc,hc,flash_next|q4_lite,same text,retained,2,runtime/src/core/conversation_snapshot.cpp|runtime/src/core/conversation_state.cpp,57615c366034e80f02232222aa04979b473fa6b8375b06604076d362b08ef3ce
+runtime/src/core/device.cu,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,9de7927c334bea049d3ace98861505984974379ad292e39c8d1ebd0c77fb1224
+runtime/src/core/dflash2.cpp,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,d528cb0aadc7d50268d816600d73ca00442d31978133f8cc77c77ffdcf642fd7
+runtime/src/core/expert_cache.cpp,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,c67dfaf983aca82cfa51974fe27e40a86ee2d9357b5f569cd00a95628c1a6c65
+runtime/src/core/expert_source.cpp,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,57d1b629dbfb5c8b6b91fc42a3d1db143e807d781884ea275396ec0e2b5fe693
+runtime/src/core/graph.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,7245a3cf7de41e45d8882c8846404c95456d362a15c75d0407a47a7eb8edffb6
+runtime/src/core/hypercore_v3.hpp,same text,hc,hc,flash_next|q4_lite,same text,retained,2,runtime/src/core/expert_source.cpp|runtime/src/program/generate.cpp,cefe47c9bf85657aa978b809dfd41ecfde9037bf063766eadb43917617fbe17a
+runtime/src/core/layer.cpp,differs,hc,hc,flash_next|q4_lite,differs,updated,0,-,a6ea1bc7074c267bfaf52b3581b16cddf0f630a260e20fbd1d8cd3963ef6a8a3
+runtime/src/core/layout.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,3430ce27200f0363a5b4095be676583606751c82ea54b15aed99e1807820c28c
+runtime/src/core/mtp.cpp,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,046a4c29415b05ce541dcbc4913540ea36d6d562ecf0bc3d1b451578e58c90cf
+runtime/src/core/native_dense.cpp,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,c8f9b801e628aa9e03c70715b89df2dadadcd6b9ea2c6ae4f56f808fcb04d579
+runtime/src/core/native_head.cpp,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,3b0c28c144f94caf1344eab64a68f68aee192e2adda7cfc8e88d7178df45d6b1
+runtime/src/core/nv_defaults.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,5ebb157d91fd13c1cf4bf175276b41cb78791af18197df3427319636b7361602
+runtime/src/core/peer_experts.cpp,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,c5151bc5353a08e77a0a7f1408761e84e724afdc7d3e1ac0eb312e49f6f0785a
+runtime/src/core/pinned.cu,differs,hc,hc,flash_next|q4_lite,differs,updated,0,-,0fd4381f23cb9c4f2a104fe50ff4679ce1dcfd5a3d51fbf60279efdf64e62d28
+runtime/src/core/remote_expert_opt.cu,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,d509684f71235298de84033f0f4a198c72ff63ecbe67452045e74ba74190dd34
+runtime/src/core/remote_experts.cpp,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,9168ad9769deaf1c4a86787b821397e4fef3188ac812bce9524c22e841a377c8
+runtime/src/core/session.cpp,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,658bc8094ec02c43b338ebeed125ef27529920023ebf3f640d3689c98253506c
+runtime/src/core/verify.cpp,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,bc4cbf12accf32cbdf5623a23f8a2922bd5c49999058d8f07a61c26bf46611e1
+runtime/src/core/vmm.cpp,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,ad2a8b87bf0f81e1e13f32f932ae67740e69f18c2e15eb4421b6dde218ec8d3f
+runtime/src/core/weights.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,97ba3a95961415c58c3ca98da7c7f38fc9c81d307d8e2083a8906a9847abc9ab
+runtime/src/cpu/expert_tiles.hpp,no same path,native,native,host,no same path,retained,1,qwen4/qwen4_cpu_moe.hpp,de3847c102218ce53116dc82523a51e291823de5a7e97201591314dfb96b6147
+runtime/src/cpu/iq_multi_neon.cpp,no same path,native,-,-,retired,retired,0,-,
+runtime/src/hardware/device_probe.cuh,no same path,native|tests,native|tests,host|tests,no same path,retained,6,muse/muse.cu|nemo/nemo.cu|qwen4/qwen4.cu|runtime/src/models/runtime_adapter.cu|runtime/src/transport/transport.cuh|runtime/tests/runtime_test.cu,2d8eb53fd003b783cbdb1681286c25b33a2d12bf945e40d924f1ce70de23de3a
+runtime/src/hardware/waitpkg_pause.hpp,no same path,native|tests,native|tests,host|tests,no same path,updated,3,qwen4/qwen4_cpu_moe.hpp|runtime/src/models/runtime_adapter.cu|runtime/tests/wave_a_test.cu,157b0f3aee9b8a3a6132108041836625a8db62b26d00e52437f1345e18b0254d
+runtime/src/hardware/worker_placement.hpp,no same path,native,native,host,no same path,retained,1,qwen4/qwen4_cpu_moe.hpp,5620bf36a2e4f776460f1c36a2f1904fa36b6fd0eec4eca677baa2b6e2b1bcf9
+runtime/src/inference/execution.cpp,no same path,native,native,host|tests,no same path,updated,0,-,626af740ff5de15abbf3fc38928c7d6cb12be11aa4e044d0310323c26cbe6cc6
+runtime/src/inference/execution.hpp,no same path,native,native,host|tests,no same path,retained,2,runtime/src/inference/execution.cpp|runtime/src/inference/greedy.cpp,5d4dd9572740a694ee0d23f89f319fd07503306cd18fd8bf8ceee8c76fd38894
+runtime/src/inference/greedy.cpp,no same path,native,native,host|tests,no same path,retained,0,-,699825109dfaa8c8d7315895ad91d486285f8f7704e2261c9056498909666983
+runtime/src/inference/plugin_binding.cpp,no same path,native,native,host|tests,no same path,updated,0,-,29d42343f9ef707126dace913d2d6ef8d9471dca7c5673468b4ac00781f0c206
+runtime/src/inference/prefix_replay.cuh,no same path,native,native,host,no same path,retained,1,qwen4/qwen4.cu,57d18f9f8c452b2f5296b79e2420d26f4ba3ae0f1891039cbd34eee1627cb018
+runtime/src/inference/sampled.cpp,no same path,native,native,host|tests,no same path,retained,0,-,41848f56c89a48b45d99d11f8c183ac21ad1c6a750e89dade7c032352681a0e3
+runtime/src/inference/suffix_index.hpp,no same path,native|tests,native|tests,host|tests,no same path,retained,2,runtime/src/inference/execution.hpp|runtime/tests/execution_test.cpp,d349d3ec2203135ff6427f8661552139b2c3546809b9c8dd4774bc05fba68483
+runtime/src/kernels/blackwell_fp4_fp8.cuh,no same path,native,native,host,no same path,retained,1,runtime/src/models/runtime_adapter.cu,8e3c742d84c4dcbd2c4bd9f65a533f51a9a95ca724e205ee4f232181c3f01dc0
+runtime/src/kernels/cpu/arm64_stubs.cpp,same text,hc,-,-,retired,retired,0,-,
+runtime/src/kernels/cpu/expert.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,64d0acf204370c2959915b617b5ee156993cde3e7f1ca986542cd26162b91d34
+runtime/src/kernels/cpu/expert_layout.cpp,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,c1f8e5195f6758ac62eccf53b2418890119ffa20792e4009c1282a4640f67b55
+runtime/src/kernels/cpu/expert_oracle_parts.hpp,same text,hc,hc,flash_next|q4_lite,same text,retained,1,runtime/src/kernels/cpu/expert.cpp,244c3de2de2c1875233ffdb11a3941c44997e9c49b578af7b74cdc665fca34a4
+runtime/src/kernels/cpu/hadamard.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,005294671e725ce8fcf3abda9c352fa67cd2d1df669afc20a914365c802e8e52
+runtime/src/kernels/cpu/iq_avx1.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,d73417aff67ea60d53c62bcc3a0bcafe25e394190e12ac447955bc0fb559bbcc
+runtime/src/kernels/cpu/iq_avx2.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,d0b3651fc7c8e1979cb8116154e226d4c426b708bd4a10489a8717dbe0db5300
+runtime/src/kernels/cpu/iq_avx2_rows.inl,same text,hc,hc,flash_next|q4_lite,same text,retained,1,runtime/src/kernels/cpu/iq_avx2.cpp,57eeaee072dc4722f929c6960f05edd57c795ac32b156d9e3a6bc7b70b2f56c5
+runtime/src/kernels/cpu/iq_avx512.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,c16ef5979ddac7b952b50abf0f94d24e128c0597e08a64c8ee0a8e128d9b2d57
+runtime/src/kernels/cpu/kq_avx1.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,9e37d80073195df0f2bb3a93fc1b85c040d3e03f6ccb765ab0706b5a8055fbcc
+runtime/src/kernels/cpu/kq_avx2.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,300a42a78c45ec20786d9270808a7809f7624dfdde53d14c43af78614c77c05e
+runtime/src/kernels/cpu/kq_avx512.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,2545e00993b8604ad18cded83634cc71e34708340d2b6a857d0ba9ac3e872272
+runtime/src/kernels/cpu/kq_dots_avx2.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,142b7205bafab42fa91b3625264f31f0677acdb70a00e394771cbdc10c440537
+runtime/src/kernels/cpu/kq_dots_avx2.hpp,same text,hc,hc,flash_next|q4_lite,same text,retained,2,runtime/src/kernels/cpu/kq_avx2.cpp|runtime/src/kernels/cpu/kq_dots_avx2.cpp,b8e702efc71235d15bdfb28f8428c9576d978d8d47573d6da02f324c5c1017f1
+runtime/src/kernels/cpu/native_expert.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,2c3934ff9216a7137c17944e309be366734095c08c4c2a2aecfa89e6214bf32a
+runtime/src/kernels/cpu/nvfp4_avx2.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,ddb82a16f0b932642dc691603ea54939131f573c0c9bca610b274267f2ce34d3
+runtime/src/kernels/cpu/nvfp4_avx512.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,211d396f02cd3d41d40a5cd3b1f83af4db1c703e3a9e75a16d9c680a673c3702
+runtime/src/kernels/cpu/pool.cpp,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,0c264fb13f29ea1d727bae5524a1a192e6e54ba7aa661020abdb635957d93885
+runtime/src/kernels/cpu/pool_affinity_linux.hpp,same text,hc,hc,-,differs,updated,1,runtime/src/kernels/cpu/pool.cpp,575b673c4f09db132863a3631b5274bd9daebc984970bf043b5eb72dc37c2ca8
+runtime/src/kernels/cpu/pool_affinity_win.hpp,same text,hc,hc,flash_next|q4_lite,same text,retained,1,runtime/src/kernels/cpu/pool.cpp,7ec6a29b64ee6a43af1bfd2fb1ccb574289a44e55873dcf79c2a77a6984278fe
+runtime/src/kernels/cpu/q2_avx1.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,3d34f53f25d4d30ca1c28793764d3b3cf621ebc0a4b1a4a3e3ad6d272ae79060
+runtime/src/kernels/cpu/q2_avx2.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,0949d1dec7121514a76efb16415bd7717da85fef622f0e545c1af50d7d7a498b
+runtime/src/kernels/cpu/q2_avx2_rows.inl,same text,hc,hc,flash_next|q4_lite,same text,retained,1,runtime/src/kernels/cpu/q2_avx2.cpp,b321bd0ef999c72b345668773b98cdd0cfe60b5b817b361155ae83d7323fe9bb
+runtime/src/kernels/cpu/tq_avx2.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,58c33fe9f76edb7f107b8c7e83bb73c552c97d7c80baaa237d82ac1c7870c76c
+runtime/src/kernels/cpu/tq_avx512.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,17831f086075441ec37d3febbba153111a656d48ba73e60c917fef22b122b745
+runtime/src/kernels/cpu/tq_computed.hpp,same text,hc,hc,flash_next|q4_lite,same text,retained,1,runtime/src/kernels/cpu/tq_cpu.cpp,c63939e194d0073b86cb08954b3d587899f532d0f73837e81adb476a3a108a5b
+runtime/src/kernels/cpu/tq_cpu.cpp,same text,hc,hc,flash_next|q4_lite,same without comments/space,updated,0,-,589993dfb96fccc397accaedc57eeab467b6187ceddcc80031d85c701204a228
+runtime/src/kernels/cpu/tq_states.hpp,same text,hc,hc,flash_next|q4_lite,same text,retained,4,runtime/src/kernels/cpu/tq_avx2.cpp|runtime/src/kernels/cpu/tq_avx512.cpp|runtime/src/kernels/cpu/tq_computed.hpp|runtime/src/kernels/cpu/tq_cpu.cpp,8b01d319636e6d1c0f5bcc9a4599067315ef016b8d8138cb9db8eca437229413
+runtime/src/kernels/cuda/bf16_gemv.cu,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,4378731dea4536dfcd359c35da0f2f897d315a9a70a7e5658c5203878ad0be38
+runtime/src/kernels/cuda/cvec.cu,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,d63eb421f4e1b0ba19da8bfbfa06ba6503c2963ee7d0810143891ad8d0e04164
+runtime/src/kernels/cuda/dense_i8_tc.cu,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,30f4e00bd18f8a804588c46bbd0767a012680f1eba19ae12083fbfafce4a2140
+runtime/src/kernels/cuda/dequant_bf16.cu,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,e76dc0f3ba45ea9cb57a238fde50952b9bc4524c1f428ab23dbee5a1c10b4eb3
+runtime/src/kernels/cuda/dequant_s2.cu,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,6b8cdfcfc29b7fbbd99bb1dfeec373cef50397a8f20857431d52d86c2041d6e7
+runtime/src/kernels/cuda/dflash2.cu,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,713c91fce7ffa20a3f46eff8cffcf7960fd760567f0ae2bc9677c9c4dbf4b108
+runtime/src/kernels/cuda/elementwise.cu,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,0446ad0e206b9d102e6228ec1fd92b5ca051dea8df4ca6f93424d73d4c035532
+runtime/src/kernels/cuda/fused_gdn.cu,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,bbe6d17a9a606b25cc272eea9ecbdf32c554ab8f19fc194bafb6bed575e83849
+runtime/src/kernels/cuda/fused_gr.cu,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,c360dbd2c99cfd9d0ca48ddc54a4a466a151ae1bae27368f322e4eda0270caba
+runtime/src/kernels/cuda/gdn.cu,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,ed869d124231a6f732544e1ed0983df24530591c5f47910743428d3e4ccacfaa
+runtime/src/kernels/cuda/gr.cu,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,1a2af935468122f956280ac2f8e46e1d99d0972a6903ddb6426cf7f4fc6b9a2b
+runtime/src/kernels/cuda/i8_expert.cuh,same text,hc,hc,flash_next|q4_lite,differs,updated,1,runtime/src/kernels/cuda/iq_kernels.cu,2334cdf478e4acf3fa4aeb650a0bcdf0e608f668e7f75761c1e75ed6547d22ce
+runtime/src/kernels/cuda/i8h_volta.cuh,same text,hc,hc,flash_next|q4_lite,same text,retained,1,runtime/src/kernels/cuda/i8_expert.cuh,515b7580215361598f68105d97fdc0c45e1dd597ebd1f2a1285b92e0cc9b5870
+runtime/src/kernels/cuda/iq_kernels.cu,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,8b6b368f4e7e3f5b886f6013d9ecfec05269407250cd19c138ec1209c62e0917
+runtime/src/kernels/cuda/kv_q4.cu,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,e94f3eadb41f8f100a1d866fc227e581690a80499ff7248ce0efda17cf87f58b
+runtime/src/kernels/cuda/kv_q8.cu,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,4fd2ef1177b5de7ebc035fc3ceb972697d121efc3975875a5f5e6ed7e40884de
+runtime/src/kernels/cuda/kv_stream.cu,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,c77a2a07af563a22930adf1c0b53f3d390517ba643a9994f1f774c9327060d94
+runtime/src/kernels/cuda/megakernel_gdn.cu,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,146347ba93cf9db96ace674d0f7efbf9ccbc184cee95833f5463c7c85fcedea7
+runtime/src/kernels/cuda/native_bf16.cu,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,9ba27b292bbcf9b770e75736788058afd7455357943d673781256aeb805603b8
+runtime/src/kernels/cuda/native_flash_attn.cu,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,900c4a7ca09a5959bec08af551ce667683100b5d8b7027db85a7b0802e2da746
+runtime/src/kernels/cuda/native_gdn.cu,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,a9c82b6df0a711e5866745a2513dffe660fd76bd90551df66f2423dedd8105ad
+runtime/src/kernels/cuda/native_gdn_preprocess.cu,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,5e2acd7ee6d5b7fe7797d74f94e9ac323eaec48f89ffeb711a6bb27663b1ff8f
+runtime/src/kernels/cuda/native_gr_norm.cu,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,1243645cf9cf877b483b46081e6ec2cf58f85e8e230dc5ef394a8df6282a8901
+runtime/src/kernels/cuda/native_gr_postops.cu,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,d5f534a294ab4c4f7327a1279000a5a92b0deb87833cd9cd82d80c7ad15c2971
+runtime/src/kernels/cuda/native_mmvq.cu,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,5fd4c13fa7814d69266c72cb0d7e1a411784ec8e26f55053f029a893eedb8833
+runtime/src/kernels/cuda/native_moe.cu,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,be038b6041f8927c6800e5ba76951cb04bfa9e892d0725fcf65ff3c620c06943
+runtime/src/kernels/cuda/native_ple_postops.cu,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,82de9e7966dfa73d46e510f64dfc735579c10b0fc04ae78aedb9c7e99074ce43
+runtime/src/kernels/cuda/native_qsa.cu,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,5ee8e765f40b46ac96a9a90a256f05ed137c9ad25b0f72440c71a54ef2de5af9
+runtime/src/kernels/cuda/native_qsa_indexer.cu,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,aed6417f31e1bfec6dfc38c1442f2318656266651baf6508cb51b14df452ee18
+runtime/src/kernels/cuda/native_qsa_score.cu,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,f4e21f8bb535f3953e2182b540ea0eedc4a3de5091a11a053b6ab604e38a7796
+runtime/src/kernels/cuda/native_rope.cu,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,8165aafe247375a8418a27a3c89fa83b129b769376885c41a559722fe72c8158
+runtime/src/kernels/cuda/native_router.cu,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,9ce28aeed9a7895ace3d46402faacf367008494248b73127af7771a95f648723
+runtime/src/kernels/cuda/nemo_delta.inc,same text,-,-,-,retired,retired,0,-,
+runtime/src/kernels/cuda/nemo_hypercore.cuh,same text,-,-,-,retired,retired,0,-,
+runtime/src/kernels/cuda/nemo_reduce.inc,same text,-,-,-,retired,retired,0,-,
+runtime/src/kernels/cuda/nib_gu_proto.cuh,same text,hc,hc,-,same text,retained,1,runtime/src/kernels/cuda/iq_kernels.cu,1b74f68f21345a383b28e6acf41242453d29f0c93fdd9b9236ce747985bac071
+runtime/src/kernels/cuda/nvfp4_decode_sm120.cu,same text,hc,hc,-,same text,retained,0,-,cfacba8d71d7e826c899a7833a1d71caa57d3f3c133f4710ed6b7da59939b395
+runtime/src/kernels/cuda/nvfp4_decode_sm120_absent.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,4b961149d2981025654ab349bc398ea299ff246315f377adb11ad863c5a950f9
+runtime/src/kernels/cuda/ple.cu,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,d9903829889b352b815c4baa5d1d853199b4292de624bc61557b1d5223155af3
+runtime/src/kernels/cuda/q8_1_il.cuh,same text,hc,hc,flash_next|q4_lite,same text,retained,1,runtime/src/kernels/cuda/native_mmvq.cu,161628b0e0a52dc4c3261e857c8b66a4840095b83e08a34f5d183b243b7e1cf9
+runtime/src/kernels/cuda/q8_sm60.cuh,same text,hc,hc,flash_next|q4_lite,differs,updated,1,runtime/src/kernels/cuda/native_mmvq.cu,32015189e7c2bac4c65d064269b184c824db0574463b5241d4b883a7b6840459
+runtime/src/kernels/cuda/qsa.cu,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,cd29f3038fa61891bb116cd1f00d8c93a10532fdea6698920ad4c444a5487e6c
+runtime/src/kernels/cuda/qsa_decode_attn.cu,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,470f6165fd59a6cc425e7fd3ce6f88f19e0c037c58cc097682e7b0c920e9c478
+runtime/src/kernels/cuda/qsa_pattn.cu,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,361226563982544197a73c6b389e32faf99913b25ee35210194ad3d2bfb9b6c3
+runtime/src/kernels/cuda/qsa_prompt_attn.cu,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,a1cc24f209cb5a22c0070cb9ac79dc253725e1b514071b3b5595d891cb91e16d
+runtime/src/kernels/cuda/qsa_select.cu,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,d37fe1381b612eafc4cb888d08bed6bdba3ed3e9fbea69056bb06b0333fa2404
+runtime/src/kernels/cuda/quantize_act.cu,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,e385a7d727aa294c609a05794f34834a5dd1a4f2751ca72343ad31ebfc956701
+runtime/src/kernels/cuda/rdna_gr.cu,same text,hc,-,-,retired,retired,0,-,
+runtime/src/kernels/cuda/rdna_mmvq.cu,same text,hc,-,-,retired,retired,0,-,
+runtime/src/kernels/cuda/rope.cu,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,4fa11c32f7c29a45aed49b0a0847820185456664e2869dcf7fcfeabcf8913cd7
+runtime/src/kernels/cuda/route_prior.cu,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,adfe3552f3ab9daaee6e4d797fcbfc823a84c098c5c46550fde522deceea18c4
+runtime/src/kernels/cuda/router_top10.cu,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,454a84d6f01411cef2b4cc50267d709a5e2a8f80abc883b650f82bda68659e53
+runtime/src/kernels/cuda/s26_tsum.cuh,same text,hc,hc,flash_next|q4_lite,differs,updated,5,runtime/src/kernels/cuda/dflash2.cu|runtime/src/kernels/cuda/fused_gr.cu|runtime/src/kernels/cuda/iq_kernels.cu|runtime/src/kernels/cuda/native_bf16.cu|runtime/src/kernels/cuda/native_mmvq.cu,f1a538b06d62ff14b15c600cc4343da74609ede63a5b8c5a2808d446fcdf5525
+runtime/src/kernels/cuda/s2_expert_grouped.cu,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,1feb7d2d6407a7e4c41c9d0c115d316726d5771d627a21786b483b199dcf6550
+runtime/src/kernels/cuda/s2_gemv.cu,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,d03ce0902c38ce21faff3845678225d093157e424de1b900318655c81117991f
+runtime/src/kernels/cuda/s2_gemv_fast.cu,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,2b0590ee3eb20b4873cc2256c99237475bf307070aa08ad3672e04f29a867093
+runtime/src/kernels/cuda/s2_gemv_q8.cu,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,8ebd067d8220aaaeba24ca4559fc7e8cfcb74bef61486ae7c540f54e0ba6665e
+runtime/src/kernels/cuda/s2_gemv_quads.cu,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,c7ad18f7a26c2c1bc1ff2d3d123dbb7b672f75d2f875ce05bdf10100a16a36b9
+runtime/src/kernels/cuda/s_gemv.cu,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,803d9f26f9de57bd9cafea1b8092acc3ba6f55aab172331244c713bdf2806088
+runtime/src/kernels/cuda/s_gemv_pair.cu,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,494f36f0a1bd33a1a284b0fb36b2595f79abbc2b5784c341dfd2404639a80925
+runtime/src/kernels/cuda/sampler.cu,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,d1c4e6bb2d76e6706ce530ce61c0faa1d5f3b51b191f5a307b4a243423003004
+runtime/src/kernels/cuda/shared_expert.cu,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,ad0fdcee58f418829e70c083d89c861d21e3e8bc501109ad746f357e0bbcbaf0
+runtime/src/kernels/cuda/tq_lut_i8.cuh,same text,hc,hc,flash_next|q4_lite,same text,retained,2,runtime/src/kernels/cuda/iq_kernels.cu|runtime/src/prefill/moe_fused_iq.cu,cbdece9c33f8c8343b9296ff0341009c1db42a83ed6803cc18eed64d158c8016
+runtime/src/kernels/cuda/verify_kernels.cu,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,4c137882c867ff60fc5bf5dec6deb90376eb07843e09f1b50291a8d652090a41
+runtime/src/kernels/cuda/vhead_bitplane.cu,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,c84d52103648d772a3b731fd5cf12ad2ebee9d2f221e70ab86e8fe7af3aa7b6b
+runtime/src/kernels/fused_hc_gr.cuh,no same path,native,native,host,no same path,retained,1,qwen4/qwen4.cu,cb58d34bdbd185a96b80196ce299cf1b1ea243969b48a778e7a1d51051743529
+runtime/src/kernels/gdn_wy_tc.cuh,no same path,native|tests,native|tests,host|tests,no same path,retained,2,qwen4/qwen4.cu|runtime/tests/mvp2_kernels_test.cu,18947801e829c924c72ba6cf0ee4ce27848f00d1c6a53d7f1b6e996f78447b6e
+runtime/src/kernels/hc_gate_mix.cuh,no same path,native|tests,native|tests,host|tests,no same path,retained,2,qwen4/qwen4.cu|runtime/tests/qwen_tiles_test.cu,8f4385cdcab8120cc9b533796fb355861d6ebc497ec6402ed52f4aa31642353d
+runtime/src/kernels/index_groups.cuh,no same path,native,native,host,no same path,retained,1,qwen4/qwen4.cu,e5ed6d6a80e621f14aea873c459cd9cc403f0d8ee0af4bacde9fa6775fac9afe
+runtime/src/kernels/kv_q4_hadamard.cuh,no same path,native,native,host,no same path,retained,1,runtime/src/models/runtime_adapter.cu,2ed13f7133d5236dca4af0831d82944555ad8232031a2252b8ceec8ca81c7331
+runtime/src/kernels/layer_weights.cuh,no same path,native|tests,native|tests,host|tests,no same path,retained,2,qwen4/qwen4.cu|runtime/tests/qwen_tiles_test.cu,ea7a4a81ab0881df5165dcf142c9a3fafe29de69031fb042f6a29b0d62f2f00b
+runtime/src/kernels/ngram.cpp,differs,hc,hc,flash_next|q4_lite,differs,retained,0,-,8d9b106c5a0e639b2ed20cae1134963613a89bf317e8bf0063eaea51a5f57390
+runtime/src/kernels/ordered_experts.cuh,no same path,native,native,host,no same path,retained,1,qwen4/qwen4.cu,af32a38c00f78b10787aac08296727a918c69838282c7f579ceba657c36f710c
+runtime/src/kernels/prefill_moe_int8_tc.cuh,no same path,native,native,host,no same path,retained,1,qwen4/qwen4.cu,67d3ef44a824a938e393283f96299530cdc8ac4872975e3f060493936f893dea
+runtime/src/kernels/prefill_tiles.cuh,no same path,native|tests,native|tests,host|tests,no same path,retained,3,runtime/src/kernels/layer_weights.cuh|runtime/src/kernels/prefill_moe_int8_tc.cuh|runtime/tests/core_v3_kernels_test.cu,708a6845b64a9622625e955c4379bb9c20d5369a60294ae730d6440ba00abc4a
+runtime/src/kernels/qsa_radix_topk.cuh,no same path,native|tests,native|tests,host|tests,no same path,retained,2,qwen4/qwen4.cu|runtime/tests/mvp2_kernels_test.cu,f398e6a6241e581eecf8ea8f4fc5352a2fa792af30d17982c08f8efbd411654e
+runtime/src/kernels/residual_norm.cuh,no same path,native,native,host,no same path,retained,1,qwen4/qwen4.cu,79b69371c7e0e76329b8ef8fb2dc03191610379f1a6c8fb4d60ae6419f35c5ba
+runtime/src/kernels/route_segments.cuh,no same path,native|tests,native|tests,host|tests,no same path,retained,2,qwen4/qwen4.cu|runtime/tests/qwen_tiles_test.cu,8e74b03922a9326cad40f9cfa3eea24ef21b6ffea0888f28e002ea4511253839
+runtime/src/kernels/tc_int8_dense.cuh,no same path,native|tests,native|tests,host|tests,no same path,retained,2,runtime/src/kernels/vhead_bitplane.cuh|runtime/tests/core_v3_kernels_test.cu,32046197b11bbdd97a04a342a445d5fe20d5dfe5c375e11ab47cce736ec85acf
+runtime/src/kernels/vhead_bitplane.cuh,no same path,native|tests,native|tests,host|tests,no same path,retained,2,qwen4/qwen4.cu|runtime/tests/core_v3_kernels_test.cu,de9165434804c04caad4f81d9d65349cb21a4f11f448903519c899c647e48fb7
+runtime/src/kernels/wizza_quants.cuh,no same path,native|tests,native|tests,host|tests,no same path,retained,21,qwen4/qwen4.cu|qwen4/qwen4_config.cuh|qwen4/qwen4_cpu_moe.hpp|qwen4/qwen4_draft.cuh|qwen4/qwen4_kernels.cuh|qwen4/qwen4_selector.cuh|runtime/src/kernels/blackwell_fp4_fp8.cuh|runtime/src/kernels/fused_hc_gr.cuh|runtime/src/kernels/gdn_wy_tc.cuh|runtime/src/kernels/hc_gate_mix.cuh|runtime/src/kernels/index_groups.cuh|runtime/src/kernels/kv_q4_hadamard.cuh|runtime/src/kernels/prefill_tiles.cuh|runtime/src/kernels/residual_norm.cuh|runtime/src/kernels/tc_int8_dense.cuh|runtime/src/kernels/vhead_bitplane.cuh|runtime/src/ngram/ple_table.hpp|runtime/src/spec/mtp_head.cuh|runtime/tests/core_v3_kernels_test.cu|runtime/tests/mvp2_kernels_test.cu|runtime/tests/runtime_test.cu,fd0f06c19435df11d1204029676a7b3a9b415281987ef4a187f0f63b57acf399
+runtime/src/loader/gguf_loader.cuh,no same path,native|tests,native|tests,host|tests,no same path,retained,8,qwen4/qwen4.cu|qwen4/qwen4_config.cuh|qwen4/qwen4_draft.cuh|qwen4/qwen4_pack.cuh|runtime/src/models/runtime_adapter.cu|runtime/src/ngram/ple_table.hpp|runtime/src/spec/mtp_head.cuh|runtime/tests/runtime_test.cu,da47aee5a51034f294f4d4086d75afa437c617b79ba53c761cb744904636e19e
+runtime/src/loader/hc_upload.cuh,no same path,native|tests,native|tests,host|tests,no same path,retained,2,qwen4/qwen4.cu|runtime/tests/qwen_tiles_test.cu,ab0dfe9e5657294ecf1262f4a9d91c6264e91b50af8f071226b17d85f32a8318
+runtime/src/memory/expert_cache_lfu.hpp,no same path,native|tests,native|tests,host|tests,no same path,retained,2,qwen4/qwen4.cu|runtime/tests/runtime_test.cu,7f8dd4bb4d8f6c760cd5decbeb408a8b83edb69e94d2c056403984980185c1c7
+runtime/src/memory/expert_victims.hpp,no same path,native|tests,native|tests,host|tests,no same path,retained,2,qwen4/qwen4.cu|runtime/tests/qwen_tiles_test.cu,ca2c6a2a025eed67a6cebd93d5245906e47f928f5f4a58f1d9ce7c7bef67db78
+runtime/src/memory/index_loan.hpp,no same path,native|tests,native|tests,host|tests,no same path,retained,2,qwen4/qwen4.cu|runtime/tests/index_loan_test.cpp,bca830138cfbe1369f8c5f9182a4f546148a2611e687d9e33ccf0e6674f0378c
+runtime/src/memory/memory_manager.cuh,no same path,native|tests,native|tests,host|tests,no same path,retained,4,qwen4/qwen4.cu|runtime/src/models/runtime_adapter.cu|runtime/src/transport/transport.cuh|runtime/tests/runtime_test.cu,ef11cd7873ec6b9e24dea525f8c513c0fd73c7391ea4f4913f2db82d792d6d9a
+runtime/src/memory/pinned_arena.hpp,no same path,native|tests,native|tests,host|tests,no same path,retained,3,qwen4/qwen4_host_plan.hpp|runtime/src/models/runtime_adapter.cu|runtime/tests/wave_a_test.cu,5b13eed061e4299394b0183e4a79489a2a128d6b6b36f91a6751ff4df3a69d93
+runtime/src/memory/vmm_elastic.cuh,no same path,native|tests,native|tests,host|tests,no same path,retained,2,runtime/src/models/runtime_adapter.cu|runtime/tests/runtime_test.cu,ce2f42d731f3800ecf8376035c4e315c4fd2dbf617ec9b72a561c3c5ae21de39
+runtime/src/models/runtime_adapter.cu,no same path,native,native,host,no same path,updated,0,-,35b882c360b0a80b49cf6a780a937d1c446678f5d011c5365a6119d40d015269
+runtime/src/models/wizza_runtime_host.cpp,no same path,native,native,host,no same path,retained,0,-,6426a373ff48705d208145526f2f4a89bfe788ae92b5ada48ff94f413f22f035
+runtime/src/ngram/ple_reader.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,f8466f63c3e2ac621c58ffe835da7eac3f7c365f17db4779176cd354c2ba4fdf
+runtime/src/ngram/ple_reader.hpp,no same path,native,native,host,no same path,retained,1,runtime/src/ngram/ple_table.hpp,2cc2064a5b9a2ed766f9a3b9c2a7732e9a6d3371165408c3e006af36148880a3
+runtime/src/ngram/ple_table.hpp,no same path,native,native,host,no same path,retained,1,qwen4/qwen4.cu,68e90475383627ffe9bd7ef511072b6b1ad1c0e9e7ce9e6ff07a59f9e3325bc1
+runtime/src/platform/direct_file.cpp,differs,hc|native,hc|native,flash_next|host|q4_lite|tests,differs,updated,0,-,17a0fd9c90a305170843aed2943c2dba8911ad246a038fd09dd36ccd7e41b2be
+runtime/src/platform/direct_file.hpp,no same path,hc|native|tests,hc|native|tests,flash_next|host|q4_lite|tests,no same path,retained,4,qwen4/qwen4.cu|runtime/src/models/runtime_adapter.cu|runtime/src/platform/direct_file.cpp|runtime/tests/wave_a_test.cu,2cf75e2b5f9ca3f3099efe0e9d88030e45e3b21854f4d74c1c6c6e0d7121d41e
+runtime/src/platform/io_priority.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,5cd0c7c674fb5f23574b132a5560f0b86d32d52ff3661b75f0cf6f2d21ea79d1
+runtime/src/platform/memory.cpp,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,d63ba98f178577f2c54d18e5d139aeb6b5e6ba886dec7b68798bf2f36e1daa94
+runtime/src/prefill/dense_fp4_tc.cu,same text,hc,hc,-,same text,retained,0,-,8f6105e9d7b6de7af4224935f4a0d00c94880fc33f252a532e5b5cd04ed0467f
+runtime/src/prefill/dense_fp4_tc_absent.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,ff3e3a2e040e920465d86b54bf81ec6ce34bdac32ce1d67725cddba446aac258
+runtime/src/prefill/gdn_chunk.cu,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,5a5a96cf69d7180cc231757a9f144fee2f081cdf301bc617354d3214f5047b03
+runtime/src/prefill/gdn_tc.cuh,same text,hc,hc,flash_next|q4_lite,differs,updated,1,runtime/src/prefill/kernels.cu,1a65a165b9f159b10694f5de47cd9b1fd607436f5fc45cb8af0e4d610b24de7d
+runtime/src/prefill/gdn_wmma12.inc,same text,hc,-,-,retired,retired,0,-,
+runtime/src/prefill/gemm.cu,differs,hc,hc,flash_next|q4_lite,differs,updated,0,-,c0e5c9d6a495ddaecd42bc5e72eae58789d67753260f77a1e059b97017cb7419
+runtime/src/prefill/gemm_mxfp8.cuh,same text,hc,hc,-,differs,updated,1,runtime/src/prefill/gemm.cu,1f53ab24b86e43233c999030ac4fab88d8e44afbb360a12af2c57e3e2d25576b
+runtime/src/prefill/hipblaslt_tuning.hpp,same text,hc,-,-,retired,retired,0,-,
+runtime/src/prefill/kernels.cu,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,6bf567149a8804f11da6edab6e4f34814c8e1d4d22ab0b6e0741583eca4d8816
+runtime/src/prefill/mmq_absent.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,414e7bcf95ea130322365c8569ebb8bc90e6b43fa0886254e958fab656c3254a
+runtime/src/prefill/mmq_resident_sort.hpp,same text,hc,hc,flash_next|q4_lite,same text,retained,1,runtime/src/prefill/prefill.cpp,62bd8b663158e510f605b5a0a8f551ee424ca80003b6df6203a69b68874d42e5
+runtime/src/prefill/moe_f16_common.cuh,same text,hc,-,-,retired,retired,0,-,
+runtime/src/prefill/moe_f16_kq.hpp,same text,hc,-,-,retired,retired,0,-,
+runtime/src/prefill/moe_fp4_tc.cu,same text,hc,hc,-,same text,retained,0,-,a3204d6bace59b8d37b3a793343e5cf1139858dd0c6adf4660db39daeec42ebe
+runtime/src/prefill/moe_fp4_tc_absent.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,4bf13be1155420fc48c30db01b1a3e37c17aaed7a6a4dfb8feee5fb8984d6de9
+runtime/src/prefill/moe_fp8_mxf_tc.cu,same text,hc,hc,-,same text,retained,0,-,6f1e3a7d3e79311a79b3b43e25407cbd34c2297360e7f51d7864d11b5ad9003b
+runtime/src/prefill/moe_fp8_mxf_tc_absent.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,1558fff5b47df500e7fb7ce8f8ebca1b9229dc13fb133185aca633f298f48216
+runtime/src/prefill/moe_fused.cu,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,65cecbe10618ae70e3b7ec2c3a9fda1329c2c1779445a8069a61c51b6a380f86
+runtime/src/prefill/moe_fused_iq.cu,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,c2e78d262b6abaa1670246f910d87ee572dad8b97e60f67126f4f6c6ef27d536
+runtime/src/prefill/moe_helpers.cu,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,7244686731e82a1698898b1febc4b6ed35d6e9d553b03d3af53dbcd1cb317f70
+runtime/src/prefill/moe_p1a.hpp,same text,hc,-,-,retired,retired,0,-,
+runtime/src/prefill/prefill.cpp,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,d73da9db554b355957e7a9a9ebf57696e83c2d33d629860bf7202c29ec848ae7
+runtime/src/prefill/rocblas_tuning.hpp,same text,hc,-,-,retired,retired,0,-,
+runtime/src/prefill/wmma_gemm.h,same text,hc,hc,flash_next|q4_lite,differs,updated,1,runtime/src/prefill/prefill.cpp,5c90c5a4597955c246663fcce8159c2a4415e0a2ed6649b03ed55ca982532ab6
+runtime/src/program/generate.cpp,differs,hc,hc,flash_next|q4_lite,differs,updated,0,-,97eb4a581e16640201df2c033ca4e1434d90e391a2b94a56c54b87a8b16c58b2
+runtime/src/program/hypercore_dll_impl.inl,no same path,hc,hc,flash_next|q4_lite,no same path,updated,1,runtime/src/program/generate.cpp,ac0d8dc3038333c61a6437a5a1fbd2ad1eddbee875354e26eb6157e9b6572abb
+runtime/src/program/rtx_tune.cpp,same text,hc,hc,q4_lite,same text,retained,0,-,b87909936c11153de5ff4e11927d3c78f541b1bf31ea8f60f8f2919b15f64711
+runtime/src/program/wizza_budget.hpp,same text,hc,hc,flash_next|q4_lite,same text,retained,1,runtime/src/program/generate.cpp,d34682c8271f8b2d2e8a2e36f37cae36282ce037c21598cffe397164745cd882
+runtime/src/program/wizza_edit.hpp,same text,hc,hc,flash_next|q4_lite,same text,retained,1,runtime/src/program/generate.cpp,c9702cd53eaf463064e2b63c82ab45bb11e760a1bedc1b5a2a7b3ac280fe9773
+runtime/src/program/wizza_verify_window.hpp,same text,hc,hc,flash_next|q4_lite,same text,retained,1,runtime/src/program/generate.cpp,90d0ed32e81387ee6f9156da6219004b665998ef1da0535c07f43d72bcf0912e
+runtime/src/quant/act_ref.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,071d0dafbba2a16486bf7640909b516eb70547a6cd1fe0af844dcf707dfec414
+runtime/src/quant/dequant.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,5723fdfd380817faa474660ff5247b646a650dba27dd06f3da8fe8cbd5ad6a96
+runtime/src/quant/dispatch.cpp,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,eb109b24b8e7c998e20938b456774b74329b3e74bb6ce920b5c1c9cf18ea6b03
+runtime/src/quant/dot_generic.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,cafea5ddccdc06d27aa7afbbd1602f27bf607525d95458bb412f2d0f8649e95f
+runtime/src/quant/generic.hpp,same text,hc,hc,flash_next|q4_lite,same text,retained,3,runtime/src/quant/x86/dot_avx.cpp|runtime/src/quant/x86/dot_avx2.cpp|runtime/src/quant/x86/dot_avx512.cpp,e01527e0d7c0d9126ad3f452ac115f4d818b30518fca65b57974b8c6a496bc2b
+runtime/src/quant/internal.hpp,same text,hc,hc,flash_next|q4_lite,same text,retained,7,runtime/src/quant/act_ref.cpp|runtime/src/quant/dequant.cpp|runtime/src/quant/dot_generic.cpp|runtime/src/quant/generic.hpp|runtime/src/quant/selfcheck.cpp|runtime/src/quant/types.cpp|runtime/src/quant/x86/tier_common.hpp,65232de7d427d789ec8d52ae223563128c0eba7a35a6ddc47e4e8e64b34614dd
+runtime/src/quant/isa.cpp,same text,hc,hc,flash_next|q4_lite,differs,updated,0,-,6720a5000afd6737031a166bfc30a57aeb363518b94af4961cdf422919d73d12
+runtime/src/quant/registry.hpp,same text,hc,hc,flash_next|q4_lite,differs,updated,10,runtime/src/quant/act_ref.cpp|runtime/src/quant/dispatch.cpp|runtime/src/quant/dot_generic.cpp|runtime/src/quant/selfcheck.cpp|runtime/src/quant/x86/act_avx.cpp|runtime/src/quant/x86/act_avx2.cpp|runtime/src/quant/x86/act_avx512.cpp|runtime/src/quant/x86/dot_avx.cpp|runtime/src/quant/x86/dot_avx2.cpp|runtime/src/quant/x86/dot_avx512.cpp,eb64e16ac1e9204687cbbe403e5dff31e74bd8a392ea9dbd911d80736e0645bf
+runtime/src/quant/selfcheck.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,4b2a81e5679c011bc91f7d9593c15f2cb83c9bf4babb34e59133cba6da16de38
+runtime/src/quant/sk_codecs.cpp,same text,hc,hc,flash_next|q4_lite,differs,updated,3,runtime/src/quant/sk_codecs_base.cpp|runtime/src/quant/x86/sk_codecs_avx2.cpp|runtime/src/quant/x86/sk_codecs_avx512.cpp,ec2b4c983e798c382679782223ce225d165c6821256e9b2b700907bda08abf7c
+runtime/src/quant/sk_codecs_base.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,473ad71827278dde6bfe7ddcf9746c2dd3eadf789c12f5928cfccef1b9823eb2
+runtime/src/quant/sk_dispatch.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,8e11a43961839808874eb788e249e4b158da27af04a9260b8e8941f34af87991
+runtime/src/quant/sk_tiers.hpp,same text,hc,hc,flash_next|q4_lite,same text,retained,1,runtime/src/quant/sk_dispatch.cpp,559ddd147b8dd99d87b66c8253fc19847bbb2ab7710a7752157f38161449b1ea
+runtime/src/quant/types.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,ba58d5be7dbde7f529bc283f7f23e4abe74ee16194046168465e9070cc3834c5
+runtime/src/quant/x86/act_avx.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,59d6f19739484ac242795c014f22c9456211ea07a0992b7f2eac9b53fe2f1f94
+runtime/src/quant/x86/act_avx2.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,c3d047ed154771e1ef92d29081ee462fda345336c3738e4f08ab43c439681e38
+runtime/src/quant/x86/act_avx512.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,a552c8571a0ebbf5fbea7990a360571adfc6ba7cae7a0408686e7087ab7a065e
+runtime/src/quant/x86/dot_avx.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,225edcc94a13e52536ef4af9d85b0109b39103a2b3f2376c2514f377c14da1ff
+runtime/src/quant/x86/dot_avx2.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,88897536650d76f69273d220619ce8efadd4d525917eb5f511a05095199a4b12
+runtime/src/quant/x86/dot_avx512.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,3a392c98dd736d8f5f9213f9af1c0edac672661a051228ceca82f090e79bcd51
+runtime/src/quant/x86/q8k_avx1.inc,same text,hc,hc,flash_next|q4_lite,same text,retained,1,runtime/src/quant/x86/act_avx.cpp,5e680020fd1540852cf34c0c8de44abbb7884a5fd807de61f81ef00eece7b07e
+runtime/src/quant/x86/q8k_avx2.inc,same text,hc,hc,flash_next|q4_lite,same text,retained,1,runtime/src/quant/x86/act_avx2.cpp,95f19aac5a40edaa31453e87a38179fe9bf9c12d16f67d20ee81469049c6ef4e
+runtime/src/quant/x86/sk_codecs_avx2.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,528f7e3191a58501430924b087ac70e10eda730e476925d05473958bed1d398d
+runtime/src/quant/x86/sk_codecs_avx512.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,09aae9aa48617e7be5c5d0af15e4ef7564322bdaa1685b20fc3f11c0c42fd031
+runtime/src/quant/x86/tier_common.hpp,same text,hc,hc,flash_next|q4_lite,same text,retained,6,runtime/src/quant/x86/act_avx.cpp|runtime/src/quant/x86/act_avx2.cpp|runtime/src/quant/x86/act_avx512.cpp|runtime/src/quant/x86/dot_avx.cpp|runtime/src/quant/x86/dot_avx2.cpp|runtime/src/quant/x86/dot_avx512.cpp,b3686e2a9a478781f1a657b2c867a16569b53021fab45ed2878bcc8f82a392e0
+runtime/src/quant/x86/x86_act.inc,same text,hc,hc,flash_next|q4_lite,same text,retained,2,runtime/src/quant/x86/act_avx.cpp|runtime/src/quant/x86/act_avx2.cpp,ea454f232be96aac0c937e811ebba10ce2233329d46552e77961a2037c75e05c
+runtime/src/quant/x86/x86_dots.inc,same text,hc,hc,flash_next|q4_lite,same text,retained,3,runtime/src/quant/x86/dot_avx.cpp|runtime/src/quant/x86/dot_avx2.cpp|runtime/src/quant/x86/dot_avx512.cpp,fa4b7a6562023e929eb8e19f7e22c8fd5aa1d98e36551492f422c5d078fb20dd
+runtime/src/quant/x86/x86_helpers.inc,same text,hc,hc,flash_next|q4_lite,same text,retained,5,runtime/src/quant/x86/act_avx.cpp|runtime/src/quant/x86/act_avx2.cpp|runtime/src/quant/x86/dot_avx.cpp|runtime/src/quant/x86/dot_avx2.cpp|runtime/src/quant/x86/dot_avx512.cpp,740b009a21bdb47f88d9f5506eb7fba38cfba4ebe2819eb223f333dda136f25b
+runtime/src/runtime/dispatch_policy.hpp,no same path,native|tests,native|tests,host|tests,no same path,retained,2,runtime/src/runtime/layer_dispatch.cuh|runtime/tests/execution_test.cpp,6b95d0c63caae97f3e852272e17c6b71243616e2b4685c127a3853ab56cab9f9
+runtime/src/runtime/expert_fork.cuh,no same path,native,native,host,no same path,retained,1,qwen4/qwen4.cu,866e8695e663a7b819e9e2557cf6cd34e7795c7a381a7df22a4a515d8d93209a
+runtime/src/runtime/host_graph_launch.hpp,no same path,native|tests,native|tests,host|tests,no same path,retained,3,qwen4/qwen4.cu|runtime/src/models/runtime_adapter.cu|runtime/tests/wave_a_test.cu,e6058a6ad8cb6153061f44885b0a724f80a5e1a4f30246eb06fd36822c56eaaa
+runtime/src/runtime/layer_dispatch.cuh,no same path,native,native,host,no same path,retained,1,qwen4/qwen4.cu,a451ef304f652c351afd9d801f9a2c75e54a794467eaf1ed4eb51568a0049b36
+runtime/src/runtime/logger.cuh,no same path,native,native,host,no same path,retained,2,qwen4/qwen4.cu|runtime/src/models/wizza_runtime_host.cpp,20ee68da87fdd94c40a5e04dc64582762fad516677f7c7289754895aef64ba04
+runtime/src/runtime/pcie_share.hpp,no same path,native,native,host,no same path,retained,1,qwen4/qwen4.cu,71fb74390953ee8dbe690962e280d1317a01020f29efa0705ff27ba73efd4989
+runtime/src/runtime/pdl.cuh,no same path,native|tests,native|tests,host|tests,no same path,retained,4,qwen4/qwen4.cu|qwen4/qwen4_kernels.cuh|runtime/src/models/runtime_adapter.cu|runtime/tests/wave_a_test.cu,d8e02f258136f57dc1a8dff8bc919595eba513269eb921be0b3341064fbb4f4b
+runtime/src/runtime/scheduler.cuh,no same path,native|tests,native|tests,host|tests,no same path,retained,3,qwen4/qwen4.cu|runtime/src/models/runtime_adapter.cu|runtime/tests/runtime_test.cu,252c88286749255e9acd100fbbcbc02c138ebd3e1999495931f9a4c55182c185
+runtime/src/runtime/split_schedule.hpp,no same path,native|tests,native|tests,host|tests,no same path,retained,3,qwen4/qwen4.cu|runtime/tests/split_schedule_test.cpp|runtime/tests/wave_a_test.cu,72414ec6fef2e01865c3095812b1802167c5100390cdf2236446a8b2077f65aa
+runtime/src/session/conversation_cache.hpp,no same path,native|tests,native|tests,host|tests,no same path,retained,2,runtime/src/models/runtime_adapter.cu|runtime/tests/runtime_test.cu,afc1531c6f4c65fb499d38bca1d8a0172ff00ee0cd98ae3ebe700083b8b83270
+runtime/src/spec/chrono_suffix.hpp,no same path,native|tests,native|tests,host|tests,no same path,retained,3,qwen4/qwen4.cu|qwen4/test_sample_sequence.cpp|runtime/src/inference/suffix_index.hpp,0f231c2eeb392ca71e91f11736458de4424bec7ac5629b0a948a1dba8e63afba
+runtime/src/spec/controller.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,7b4ff48ff1198f02652b0532cce1d237f5554cd999b6da4b0fd99f8e77bb8bd5
+runtime/src/spec/draft_policy.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,8eb6b165ed48932043936fe5ab97d30f29e5e0d34c69cb51b3a4b710f5d4d3cc
+runtime/src/spec/draft_policy.hpp,no same path,native,native,host,no same path,retained,2,qwen4/qwen4.cu|runtime/src/models/runtime_adapter.cu,236bff94baad198e81db61f40fa2f22b6f72c20a044145a18d4edc1b7cb378a6
+runtime/src/spec/draft_source.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,d728087c385297e243e502cc715d8098bfda63422701d7b54309ce5f21707581
+runtime/src/spec/mtp_head.cuh,no same path,native,native,host,no same path,retained,1,runtime/src/models/runtime_adapter.cu,d52d7ec315ac4ed2617679306faff4261081199f0b7deab65ad3ab96e38a9636
+runtime/src/spec/rejection_sampler.hpp,no same path,native|tests,native|tests,host|tests,no same path,retained,5,qwen4/qwen4.cu|qwen4/test_sample_sequence.cpp|qwen4/test_sample_window.cu|runtime/src/inference/sampled.cpp|runtime/tests/execution_test.cpp,f03ffb16871fba5f5929a997b9f99743894184f36d26353e8e9a6b175f6ac0b0
+runtime/src/spec/suffix_drafter.cpp,same text,hc,hc,flash_next|q4_lite,same text,retained,0,-,686bc10fad71850a597ab9ffef18d15326fa5a9d73afce722fba2b8469c95fbc
+runtime/src/telemetry/head_events.cuh,no same path,native,native,host,no same path,retained,1,qwen4/qwen4.cu,996bbb7b7a44a5eec41c1d50325092906805ffcf8a625614b7d05e8225b3b1a9
+runtime/src/telemetry/stage_timer.hpp,no same path,native,native,host|tests,no same path,retained,1,runtime/src/inference/execution.hpp,a24b10fa4ee6ffb8ea4ecbc42b544e91cbbdbcb34bc3a5188d0d0f314dea8cb1
+runtime/src/transport/dma_batch.cuh,no same path,native|tests,native|tests,host|tests,no same path,retained,3,qwen4/qwen4.cu|runtime/src/models/runtime_adapter.cu|runtime/tests/wave_a_test.cu,d668355c0b4c93cef68b37c62b66138aae96a66742e24de5d78aea0a3d2f04c9
+runtime/src/transport/peer_experts.cuh,no same path,native|tests,native|tests,host|tests,no same path,retained,2,runtime/src/models/runtime_adapter.cu|runtime/tests/runtime_test.cu,0be2d86b8e078441661127b71e5eb7be46fcf8731ffeba948acbd8eb345bb2dc
+runtime/src/transport/pinned_ring.cuh,no same path,native|tests,native|tests,host|tests,no same path,retained,3,qwen4/qwen4.cu|runtime/src/models/runtime_adapter.cu|runtime/tests/wave_a_test.cu,9e01b7d05cdf3a136d8ad205ef313b32b4f480e86875e6f19fcf9528684fad33
+runtime/src/transport/route_mailbox.cuh,no same path,native,native,host,no same path,retained,2,qwen4/qwen4.cu|qwen4/test_native18.cu,e43510be5994e014473759cb4974eab54e5e67a3acb516253975dca07d0c5975
+runtime/src/transport/transport.cuh,no same path,native|tests,native|tests,host|tests,no same path,retained,3,qwen4/qwen4.cu|runtime/src/models/runtime_adapter.cu|runtime/tests/runtime_test.cu,ec997023802cf428273f2070bbcdc7012510510f817eb6f743d58b02ff09ab94

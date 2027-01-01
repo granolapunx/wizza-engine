@@ -3,6 +3,7 @@ models/
 !/models/
 /models/*
 !/models/README.md
+!/native-v2/runtime/src/models/
 
 # Prebuilt engine binary & CUDA 12 runtime DLLs (~1.24 GB — attached to GitHub Releases)
 bin/
@@ -46,3 +47,7 @@ Thumbs.db
 .vscode/
 .idea/
 *.swp
+
+# Local library location and standalone Windows Python
+/models-path.txt
+/python/

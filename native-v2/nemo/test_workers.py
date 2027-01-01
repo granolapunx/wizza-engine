@@ -61,7 +61,9 @@ class Workers(unittest.TestCase):
         d.context=65536
         d.confidence=d.adaptive=False
         d.draft=True
-        d.window=3
+        d.window=options.pop('window',3)
+        d.max_draft=8
+        d.cpu_workers=0
         d._spare=None  # Simulated lib has no optional cache counters.
         d.workers=d.p=None
         d.worker_count=n
@@ -81,6 +83,14 @@ class Workers(unittest.TestCase):
                 result=self.trial(n,**settings)
                 self.assertTrue(result[3])
                 self.assertEqual(reference[:3],result[:3])
+
+    def test_two_chunks(self):
+        for params in (dict(top_k=1),dict(repeat_penalty=1.12,frequency_penalty=.25,presence_penalty=.15,repeat_last_n=4)):
+            narrow=self.trial(0,**params)
+            wide=self.trial(3,window=8,**params)
+            self.assertEqual(narrow[0],wide[0])
+            self.assertEqual(len(wide[0]),35)
+            self.assertGreater(wide[2],8)
 
     def test_skip(self):
         for settings in (dict(top_k=1),dict(temperature=0),dict(repeat_penalty=1.1,repeat_last_n=0)):

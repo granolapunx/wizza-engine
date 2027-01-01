@@ -33,16 +33,8 @@ _install_lock = threading.Lock()
 
 
 def unavailable_reason(tok):
-    if not ENCODER.is_file() or not os.access(ENCODER, os.X_OK):
-        return f"Missing or non-executable {ENCODER.name}. Restore the vision encoder from the matching Wizza package."
-    try:
-        from PIL import Image, ImageOps
-    except (ImportError, OSError):
-        return "Pillow is unavailable. Restore the bundled Python packages or rerun the Linux launcher."
-    for piece, expected in ((PAD, 248056), ("<|vision_start|>", 248053), ("<|vision_end|>", 248054)):
-        if tok.encode(piece) != [expected]:
-            return f"Incompatible Qwen4 tokenizer. Expected {piece} at ID {expected}. Check the GGUF and rebuild its tokenizer."
-    return ""
+    # Wizza Native Runtime strictly forbids invoking legacy Strata binaries (`strata-vision`).
+    return "Image input is disabled in 100% Wizza Native Runtime mode (legacy strata-vision encoder removed; zero-Strata policy)."
 
 
 def available(tok):
