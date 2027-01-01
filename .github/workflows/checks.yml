@@ -22,8 +22,21 @@ jobs:
         env:
           WIZZA_OFFLINE_CHECKS: "1"
         run: python -m unittest discover -s tests -v
+
+  desktop:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Test Wizza Desktop
-        run: node --test desktop/electron/*.test.cjs
+      - name: Test Wizza Desktop with Windows Git, Node and PowerShell
+        shell: pwsh
+        run: |
+          $node = Join-Path $env:ProgramFiles 'nodejs/node.exe'
+          if (-not (Test-Path -LiteralPath $node)) {
+            New-Item -ItemType Directory -Force -Path (Split-Path $node) | Out-Null
+            Copy-Item -LiteralPath (Get-Command node.exe).Source -Destination $node
+          }
+          $tests = (Get-ChildItem desktop/electron -Filter *.test.cjs).FullName
+          node --test $tests
