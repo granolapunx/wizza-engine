@@ -16,6 +16,7 @@ import argparse
 import atexit
 import collections
 import ctypes
+import hmac
 import json
 import os
 import queue
@@ -50,7 +51,13 @@ from wizza_tokenizer import StreamUtf8Decoder, WizzaTokenizer, parse_qwen4_tool_
 
 WEB_DIR = WIZZA_ROOT / "web"
 BENCH_FILE = WIZZA_ROOT / "benchmarks" / "latest-benchmark.json"
+MAX_JSON_BODY_BYTES = 128 * 1024 * 1024
+MAX_BENCH_BODY_BYTES = 64 * 1024
 _LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+class _PayloadTooLargeError(ValueError):
+    pass
 
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -505,7 +512,7 @@ def _print_wizza_banner(cfg_path: Path, cfg: dict[str, Any], host: str, port: in
 # ---------------------------------------------------------------------------
 # Built-in Live Streaming Benchmark Runner
 # ---------------------------------------------------------------------------
-def _stream_local_chat(base_url: str, model: str, prompt: str, max_tokens: int) -> dict[str, Any]:
+def _stream_local_chat(base_url: str, model: str, prompt: str, max_tokens: int, api_key: str = "") -> dict[str, Any]:
     body = {
         "model": model,
         "messages": [{"role": "user", "content": prompt}],
@@ -516,10 +523,13 @@ def _stream_local_chat(base_url: str, model: str, prompt: str, max_tokens: int) 
         "stream": True,
         "stream_options": {"include_usage": True},
     }
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
     req = urllib.request.Request(
         f"{base_url}/v1/chat/completions",
         data=json.dumps(body).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
+        headers=headers,
         method="POST",
     )
     t0 = time.perf_counter()
@@ -559,16 +569,16 @@ def _stream_local_chat(base_url: str, model: str, prompt: str, max_tokens: int) 
     }
 
 
-def run_wizza_benchmark(base_url: str, model: str, mode: str = "quick") -> dict[str, Any]:
+def run_wizza_benchmark(base_url: str, model: str, mode: str = "quick", api_key: str = "") -> dict[str, Any]:
     n_tok = 256 if mode == "standard" else 128
-    chk = _stream_local_chat(base_url, model, "17 times 23. Only output the number.", 24)
+    chk = _stream_local_chat(base_url, model, "17 times 23. Only output the number.", 24, api_key=api_key)
     runs: list[dict[str, Any]] = []
     for label, prompt, lim in (
         ("Thai · HyperMTP Auto", "อธิบายประโยชน์ของ GPU L2 cache เป็นภาษาไทยชัดเจน 5 ข้อสั้นๆ", n_tok),
         ("English · DFlash2 Auto", "Write a concise guide on GPU memory hierarchies and warp scheduling. No preamble.", n_tok),
         ("Python Code · DFlash2 Auto", "Write a clean thread-safe Python LRU cache class with type hints. Start with imports.", max(n_tok, 160)),
     ):
-        r = _stream_local_chat(base_url, model, prompt, lim)
+        r = _stream_local_chat(base_url, model, prompt, lim, api_key=api_key)
         r["suite"] = label
         runs.append(r)
 
@@ -1746,10 +1756,13 @@ class WizzaHTTPHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def _read_json(self) -> dict[str, Any]:
+    def _read_json(self, max_bytes: int | None = None) -> dict[str, Any]:
+        if max_bytes is None:
+            max_bytes = MAX_JSON_BODY_BYTES
         te = (self.headers.get("Transfer-Encoding") or "").lower()
         if "chunked" in te:
             chunks: list[bytes] = []
+            total = 0
             while True:
                 line = self.rfile.readline()
                 if not line:
@@ -1758,14 +1771,34 @@ class WizzaHTTPHandler(BaseHTTPRequestHandler):
                 if not sz_str:
                     continue
                 sz = int(sz_str, 16)
+                if sz < 0:
+                    self.close_connection = True
+                    raise ValueError("Invalid chunk size")
                 if sz == 0:
                     self.rfile.readline()
                     break
-                chunks.append(self.rfile.read(sz))
+                total += sz
+                if total > max_bytes:
+                    self.close_connection = True
+                    raise _PayloadTooLargeError(f"Request body exceeds {max_bytes} bytes")
+                chunk = self.rfile.read(sz)
+                if len(chunk) != sz:
+                    self.close_connection = True
+                    raise ValueError("Truncated chunked body")
+                chunks.append(chunk)
                 self.rfile.readline()
             raw = b"".join(chunks)
             return json.loads(raw.decode("utf-8")) if raw else {}
-        length = int(self.headers.get("Content-Length") or 0)
+        raw_len = (self.headers.get("Content-Length") or "").strip()
+        if not raw_len:
+            return {}
+        length = int(raw_len)
+        if length < 0:
+            self.close_connection = True
+            raise ValueError("Invalid Content-Length")
+        if length > max_bytes:
+            self.close_connection = True
+            raise _PayloadTooLargeError(f"Request body exceeds {max_bytes} bytes")
         raw = self.rfile.read(length) if length > 0 else b"{}"
         return json.loads(raw.decode("utf-8")) if raw else {}
 
@@ -1775,7 +1808,10 @@ class WizzaHTTPHandler(BaseHTTPRequestHandler):
             return True
         auth = self.headers.get("Authorization") or ""
         xkey = self.headers.get("x-api-key") or self.headers.get("X-API-Key") or ""
-        if auth == f"Bearer {key}" or xkey == key:
+        if (
+            hmac.compare_digest(auth.encode("utf-8"), f"Bearer {key}".encode("utf-8"))
+            or hmac.compare_digest(xkey.encode("utf-8"), key.encode("utf-8"))
+        ):
             return True
         self._send_json(401, {"error": {"message": "Unauthorized", "type": "authentication_error"}})
         return False
@@ -1825,8 +1861,9 @@ class WizzaHTTPHandler(BaseHTTPRequestHandler):
 
         if p.startswith("/wizza-assets/"):
             rel = p[len("/wizza-assets/") :].lstrip("/")
-            target = (WEB_DIR / rel).resolve()
-            if str(target).startswith(str(WEB_DIR.resolve())) and target.is_file():
+            web_root = WEB_DIR.resolve()
+            target = (web_root / rel).resolve()
+            if target.is_relative_to(web_root) and target.is_file():
                 self._serve_file(target)
                 return
             self._send_json(404, {"error": {"message": "Asset not found"}})
@@ -1978,9 +2015,15 @@ class WizzaHTTPHandler(BaseHTTPRequestHandler):
         rt: _WizzaServerRuntime = self.server.rt  # type: ignore[attr-defined]
         p = urlsplit(self.path).path
 
+        if not self._check_auth():
+            return
+
         if p == "/api/wizza/benchmark":
             try:
-                opts = self._read_json()
+                opts = self._read_json(max_bytes=MAX_BENCH_BODY_BYTES)
+            except _PayloadTooLargeError as exc:
+                self._send_json(413, {"error": {"message": str(exc), "type": "invalid_request_error"}})
+                return
             except Exception:
                 opts = {}
             mode = str(opts.get("mode") or "quick")
@@ -1990,7 +2033,7 @@ class WizzaHTTPHandler(BaseHTTPRequestHandler):
                 flush=True,
             )
             try:
-                rep = run_wizza_benchmark(f"http://{disp_host}:{rt.port}", rt.model, mode=mode)
+                rep = run_wizza_benchmark(f"http://{disp_host}:{rt.port}", rt.model, mode=mode, api_key=rt.api_key)
                 print(
                     f"[wizza] {time.strftime('%H:%M:%S')}  BENCH   finished: median={rep.get('median_prose_tok_s', 0):.1f} tok/s  "
                     f"peak={rep.get('peak_tok_s', 0):.1f} tok/s  best_TTFT={rep.get('best_ttft_ms', 0):.0f} ms  "
@@ -2000,9 +2043,6 @@ class WizzaHTTPHandler(BaseHTTPRequestHandler):
                 self._send_json(200, rep)
             except Exception as exc:
                 self._send_json(500, {"error": str(exc)})
-            return
-
-        if not self._check_auth():
             return
 
         if p == "/api/wizza/vision":
@@ -2030,6 +2070,9 @@ class WizzaHTTPHandler(BaseHTTPRequestHandler):
             body = self._read_json()
             if not isinstance(body, dict):
                 raise ValueError("Expected a JSON object")
+        except _PayloadTooLargeError as exc:
+            self._send_json(413, {"error": {"message": str(exc), "type": "invalid_request_error"}})
+            return
         except Exception as exc:
             self._send_json(400, {"error": {"message": f"Invalid JSON: {exc}", "type": "invalid_request_error"}})
             return
